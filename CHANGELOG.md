@@ -1,6 +1,13 @@
 # Changelog
 
-## 0.1.0 (milestone 1; not yet tested in Logic)
+## 0.1.0 (milestone 1, finished 2026-12-22)
+
+- Tested in Logic on both Macs (M4 Mac mini and Intel Mac): works. The test covered install, notes on the first Play with nothing
+  touched, Stop and the same notes again from bar 1, drawing a start pattern, the seed buttons and keys, the pads, Scale and
+  Every step, the mapper moving a filter cutoff, and zoom and settings coming back with a saved project.
+- Automatic checks (GitHub run 51058873416), none failed: engine test 2,220,826 checks (Linux, Intel Mac, Apple Silicon), mapper
+  test 54, plugin-layer check 430; auval passed on macOS 15 (Intel) and macOS 26 (Apple Silicon); pluginval passed at
+  strictness 5 (AU and VST3); universal binary.
 
 - First build. AU MIDI effect (type `aumi`) and VST3, no audio buses, no latency. Codes `Clma` / `Pdot`.
 - The 16 cells, wired as in the circuit drawing on page 4 of the module's build guide (corners rule 90 plus a seed input,

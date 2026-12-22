@@ -7,8 +7,8 @@ guide was used to understand how it behaves.
 
 In Logic: a MIDI FX slot of a Software Instrument track, **Audio Units > particledots > CELLOMATA 1015**.
 
-Status: **version 0.1.0 (milestone 1), waiting for its test in Logic.** Milestone 2 adds the melody voice, presets, Swing
-and Glide; their controls are already on the panel, dimmed.
+Status: **milestone 1 (0.1.0) finished**: tested in Logic on 2026-12-22 on both Macs (M4 Mac mini and Intel Mac), every step of
+the test worked. Milestone 2 adds the melody voice, presets, Swing and Glide; until then their controls are on the panel, dimmed.
 
 ## What it does
 
