@@ -2,7 +2,7 @@ name: Build CELLOMATA 1015
 
 # Runs automatically every time code is pushed, and can also be started by hand from the Actions tab ("Run workflow").
 # Every job is a hard gate: engine test, mapper test, plugin-layer check, the macOS build with Apple's auval and
-# pluginval, and auval once more on an Intel Mac.
+# pluginval on an Intel Mac, and both validators once more on an Apple Silicon Mac.
 on:
   push:
   pull_request:
@@ -89,7 +89,8 @@ jobs:
 
   build-macos:
     name: Build AU + VST3 (macOS)
-    runs-on: macos-26     # Apple silicon runner
+    # An Intel Mac builds for both processors. (Apple Silicon runners are often scarce; they only run the short check below.)
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
 
@@ -116,13 +117,13 @@ jobs:
           fi
           echo "::notice::BUILD: AU and VST3 compiled"
 
-      - name: Engine self-test on Apple Silicon
+      - name: Engine self-test on Intel
         run: |
           set +e
           "$(find build -type f -name cello_engine_test -perm -u+x | head -n 1)" > engine-mac.log 2>&1; code=$?
           tail -n 12 engine-mac.log
-          if [ $code -ne 0 ]; then echo "::error::ENGINE-TEST (Mac): $(grep -hE 'FAIL|engine tests:' engine-mac.log | head -n 3 | tr '\n' ' ')"; exit 1; fi
-          echo "::notice::ENGINE-TEST (Mac): $(grep -h 'engine tests:' engine-mac.log)"
+          if [ $code -ne 0 ]; then echo "::error::ENGINE-TEST (Intel Mac): $(grep -hE 'FAIL|engine tests:' engine-mac.log | head -n 3 | tr '\n' ' ')"; exit 1; fi
+          echo "::notice::ENGINE-TEST (Intel Mac): $(grep -h 'engine tests:' engine-mac.log)"
 
       - name: Locate the built plugins
         id: find
@@ -164,7 +165,7 @@ jobs:
           auval -v aumi Clma Pdot > auval.log 2>&1; code=$?
           tail -n 20 auval.log
           if grep -q "AU VALIDATION SUCCEEDED" auval.log; then
-            echo "::notice::AUVAL: AU VALIDATION SUCCEEDED"
+            echo "::notice::AUVAL: AU VALIDATION SUCCEEDED on macOS $(sw_vers -productVersion), $(uname -m)"
           else
             echo "::error::AUVAL: did not succeed (auval exit code $code)"
             grep -iE "fail|error|cannot|not found" auval.log | head -8 | while IFS= read -r line; do echo "::error::AUVAL: $line"; done
@@ -245,39 +246,49 @@ jobs:
           path: CELLOMATA1015-macOS.zip
           if-no-files-found: error
 
-  # Bryn's second Mac is an Intel one: Apple's validator and the engine test also run on a real Intel processor.
-  intel-check:
-    name: auval on an Intel Mac
+  # Bryn's M4 runs macOS Tahoe: the finished package is validated on Apple Silicon and that macOS too.
+  silicon-check:
+    name: Validators on Apple Silicon
     needs: build-macos
-    runs-on: macos-15-intel
+    runs-on: macos-26
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: CELLOMATA1015-macOS
-      - name: auval and the engine test on Intel
+      - name: auval, pluginval and the engine test on Apple Silicon
         run: |
           set +e
-          [ "$(uname -m)" = "x86_64" ] || { echo "::error::INTEL: this is $(uname -m)"; exit 1; }
+          [ "$(uname -m)" = "arm64" ] || { echo "::error::SILICON: this is $(uname -m)"; exit 1; }
           ditto -x -k CELLOMATA1015-macOS.zip .
           mkdir -p "$HOME/Library/Audio/Plug-Ins/Components"
           cp -R CELLOMATA1015-macOS/Cellomata1015.component "$HOME/Library/Audio/Plug-Ins/Components/"
           killall -9 AudioComponentRegistrar 2>/dev/null
           sleep 3
-          auval -v aumi Clma Pdot > auval-intel.log 2>&1
-          tail -n 15 auval-intel.log
-          grep -q "AU VALIDATION SUCCEEDED" auval-intel.log || { echo "::error::INTEL: auval did not succeed"; grep -iE "fail|error" auval-intel.log | head -8 | while IFS= read -r line; do echo "::error::INTEL: $line"; done; exit 1; }
-          echo "::notice::INTEL: AU VALIDATION SUCCEEDED on macOS $(sw_vers -productVersion), $(uname -m)"
-          clang++ -std=c++17 -O2 -Iengine/include engine/src/*.cpp engine/tests/engine_test.cpp -o engine_test && ./engine_test > engine-intel.log 2>&1; code=$?
-          tail -n 6 engine-intel.log
-          [ $code -eq 0 ] || { echo "::error::INTEL: engine test: $(grep -hE 'FAIL|engine tests:' engine-intel.log | head -n 3 | tr '\n' ' ')"; exit 1; }
-          echo "::notice::INTEL: $(grep -h 'engine tests:' engine-intel.log)"
+          auval -v aumi Clma Pdot > auval-silicon.log 2>&1
+          tail -n 15 auval-silicon.log
+          grep -q "AU VALIDATION SUCCEEDED" auval-silicon.log || { echo "::error::SILICON: auval did not succeed"; grep -iE "fail|error" auval-silicon.log | head -8 | while IFS= read -r line; do echo "::error::SILICON: $line"; done; exit 1; }
+          echo "::notice::SILICON: AU VALIDATION SUCCEEDED on macOS $(sw_vers -productVersion), $(uname -m)"
+          for try in 1 2 3; do
+            curl -fsSL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip && unzip -q -o pluginval.zip -d pluginval-bin && break
+            sleep 10
+          done
+          PV="$(find pluginval-bin -type f -name pluginval -perm -u+x | head -n 1)"
+          "$PV" --strictness-level 5 "$HOME/Library/Audio/Plug-Ins/Components/Cellomata1015.component" > pluginval-silicon.log 2>&1; code=$?
+          tail -n 15 pluginval-silicon.log
+          [ $code -eq 0 ] || { echo "::error::SILICON: pluginval failed (exit code $code): $(grep -iE 'fail|error|crash' pluginval-silicon.log | head -n 3 | tr '\n' ' ')"; exit 1; }
+          echo "::notice::SILICON: pluginval AU passed at strictness level 5"
+          clang++ -std=c++17 -O2 -Iengine/include engine/src/*.cpp engine/tests/engine_test.cpp -o engine_test && ./engine_test > engine-silicon.log 2>&1; code=$?
+          tail -n 6 engine-silicon.log
+          [ $code -eq 0 ] || { echo "::error::SILICON: engine test: $(grep -hE 'FAIL|engine tests:' engine-silicon.log | head -n 3 | tr '\n' ' ')"; exit 1; }
+          echo "::notice::SILICON: $(grep -h 'engine tests:' engine-silicon.log)"
 
   # A private DRAFT release (only people with access to the repo can see it) holding the package. Only when every job is
   # green. Older drafts of this kind are removed first.
   draft-release:
     name: Private draft release
-    needs: [engine-test, mapper-test, plugin-check, build-macos, intel-check]
+    needs: [engine-test, mapper-test, plugin-check, build-macos, silicon-check]
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
