@@ -1,6 +1,13 @@
 # Changelog
 
-## 0.2.0 (milestone 2; not yet tested in Logic)
+## 0.2.0 (milestone 2, finished 2026-12-22)
+
+- Tested in Logic on the Intel Mac: works, and sounds great. The test covered installing over 0.1.0, a project saved with 0.1.0, all
+  twelve presets while playing, a preset leaving the Scale alone, Lone Voice, Swing from 0 to 100%, Glide moving a filter cutoff
+  through the mapper, and a changed preset coming back with a saved project. Not tested by hand on the M4 Mac.
+- Automatic checks (GitHub run 51071096242), none failed: engine test 2,221,140 checks (Linux, Intel Mac, Apple Silicon), 384,211
+  messages identical to the 0.1.0 engine, mapper test 54, plugin-layer check 830; auval passed on macOS 15 (Intel) and macOS 26
+  (Apple Silicon); pluginval passed at strictness 5 (AU and VST3); universal binary.
 
 - **The melody**: one more voice; on each step Top half, Bottom half or Whole grid picks a note of the scale. When it changes or
   On every step, lowest note, 1 to 4 octaves, its own channel (2). A dark half or grid is a rest. The panel shows its note.

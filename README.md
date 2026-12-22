@@ -7,8 +7,9 @@ guide was used to understand how it behaves.
 
 In Logic: a MIDI FX slot of a Software Instrument track, **Audio Units > particledots > CELLOMATA 1015**.
 
-Status: **version 0.2.0 (milestone 2: the melody, presets, Swing and Glide), waiting for its test in Logic.** Milestone 1 (0.1.0) was
-tested in Logic on 2026-12-22 on both Macs (M4 Mac mini and Intel Mac), every step of the test worked.
+Status: **version 0.2.0, finished.** Both planned milestones are done. Milestone 1 (0.1.0) was tested in Logic on 2026-12-22 on both Macs
+(M4 Mac mini and Intel Mac); milestone 2 (0.2.0: the melody, presets, Swing and Glide) on 2026-12-22 on the Intel Mac. Everything
+worked.
 
 ## What it does
 
