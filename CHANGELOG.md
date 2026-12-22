@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.0 (milestone 2; not yet tested in Logic)
+
+- **The melody**: one more voice; on each step Top half, Bottom half or Whole grid picks a note of the scale. When it changes or
+  On every step, lowest note, 1 to 4 octaves, its own channel (2). A dark half or grid is a rest. The panel shows its note.
+- **Presets**: Init and twelve. They never change Scale, Key, the channels, the CV switches or Keys you play.
+- **Swing**: every second step late by up to a third of a step. **Glide**: the three values move to the next step's in a straight
+  line over 10 to 100% of a step; the scopes show it.
+- Songs made with 0.1.0 sound the same: checked message by message against a frozen copy of the 0.1.0 engine. The control list is
+  unchanged. The mapper is unchanged.
+- The melody's settings are dimmed while it is off. The milestone labels are gone from the panel.
+
 ## 0.1.0 (milestone 1, finished 2026-12-22)
 
 - Tested in Logic on both Macs (M4 Mac mini and Intel Mac): works. The test covered install, notes on the first Play with nothing

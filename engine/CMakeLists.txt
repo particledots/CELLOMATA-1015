@@ -14,6 +14,12 @@ if(CELLO_BUILD_TESTS)
     target_link_libraries(cello_engine_test PRIVATE cello_engine)
     add_test(NAME engine COMMAND cello_engine_test)
 
+    # Songs made with 0.1.0 sound the same: today's engine against a frozen copy of the 0.1.0 one.
+    add_executable(cello_unchanged_test tests/unchanged_test.cpp tests/frozen-0.1.0/Engine.cpp tests/frozen-0.1.0/CcStream.cpp)
+    target_include_directories(cello_unchanged_test PRIVATE tests/frozen-0.1.0)
+    target_link_libraries(cello_unchanged_test PRIVATE cello_engine)
+    add_test(NAME unchanged COMMAND cello_unchanged_test)
+
     # Writes the engine's real MIDI stream to stdout; the mapper test (Node.js) feeds it through the Scripter mapper.
     add_executable(cello_ccdump tests/ccdump.cpp)
     target_link_libraries(cello_ccdump PRIVATE cello_engine)

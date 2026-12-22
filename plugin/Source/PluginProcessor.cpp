@@ -8,6 +8,26 @@ CelloProcessor::CelloProcessor()
     events.reserve (4096);
     messages.reserve (4096);
     out.ensureSize (65536);
+    apvts.addParameterListener (CelloParams::preset, this);
+}
+
+CelloProcessor::~CelloProcessor()
+{
+    apvts.removeParameterListener (CelloParams::preset, this);
+    cancelPendingUpdate();
+}
+
+void CelloProcessor::parameterChanged (const juce::String&, float)
+{
+    if (opening.load()) return;
+    if (juce::MessageManager::existsAndIsCurrentThread()) loadPreset();
+    else triggerAsyncUpdate();                               // automation: the controls are moved from the message thread
+}
+
+void CelloProcessor::loadPreset()
+{
+    const auto* p = apvts.getRawParameterValue (CelloParams::preset);
+    CelloParams::write (apvts, cello::presets::apply (juce::roundToInt (p->load()), reader.read()));
 }
 
 bool CelloProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -113,6 +133,7 @@ void CelloProcessor::publish (cello::Tick bar, int step)
     display.cells.store (engine.cells());
     display.sounding.store (engine.sounding());
     display.seeds.store ((int) engine.seedsNow());
+    display.melody.store (engine.melodyNote());
     if (engine.running() && engine.stepsPlayed() != stepsSeen)
     {
         stepsSeen = engine.stepsPlayed();
@@ -168,7 +189,10 @@ void CelloProcessor::setStateInformation (const void* data, int sizeInBytes)
         {
             auto tree = juce::ValueTree::fromXml (*xml);
             if (tree.hasProperty ("zoom")) setZoom ((int) tree["zoom"]);
+            cancelPendingUpdate();
+            opening = true;                                  // the saved settings, not the preset they once came from
             apvts.replaceState (tree);
+            opening = false;
             // The seed buttons are momentary: a project never opens with one held.
             for (auto* id : CelloParams::seedIds)
                 if (auto* p = apvts.getParameter (id)) p->setValueNotifyingHost (0.0f);

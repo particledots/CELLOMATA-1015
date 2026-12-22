@@ -92,6 +92,8 @@ Reader::Reader (juce::AudioProcessorValueTreeState& a)
     at (iLength, length); at (iNewNotes, newNotes); at (iNoteChannel, noteChannel);
     for (int i = 0; i < 3; ++i) at (iValue1 + i, valueOnIds[i]);
     at (iCcChannel, ccChannel);
+    at (iSwing, swing); at (iGlide, glide); at (iMelodyOn, melodyOn); at (iMelodyFrom, melodyFrom); at (iMelodyPlays, melodyPlays);
+    at (iMelodyOctave, melodyOctave); at (iMelodyRange, melodyRange); at (iMelodyChannel, melodyChannel);
 }
 
 cello::Settings Reader::read() const
@@ -111,6 +113,29 @@ cello::Settings Reader::read() const
     s.lengthPercent = get (iLength); s.newNotes = get (iNewNotes); s.noteChannel = get (iNoteChannel);
     for (int i = 0; i < 3; ++i) s.valueOn[i] = v[iValue1 + i]->load() >= 0.5f;
     s.ccChannel = get (iCcChannel);
+    s.swing = get (iSwing); s.glide = get (iGlide); s.melodyOn = v[iMelodyOn]->load() >= 0.5f; s.melodyFrom = get (iMelodyFrom);
+    s.melodyPlays = get (iMelodyPlays); s.melodyOctave = get (iMelodyOctave); s.melodyRange = get (iMelodyRange) + 1; s.melodyChannel = get (iMelodyChannel);
     return s;
+}
+
+void write (juce::AudioProcessorValueTreeState& a, const cello::Settings& s)
+{
+    auto set = [&a] (const juce::String& id, int value)
+    {
+        auto* p = a.getParameter (id);
+        if (p == nullptr || juce::roundToInt (p->convertFrom0to1 (p->getValue())) == value) return;
+        p->beginChangeGesture();
+        p->setValueNotifyingHost (p->convertTo0to1 ((float) value));
+        p->endChangeGesture();
+    };
+    set (step, s.step); set (order, s.order); set (restart, s.restart); set (keys, s.keys); set (autoSeed, s.autoSeed);
+    set (variation, s.variation); set (startCells, s.startCells);
+    for (int i = 0; i < 16; ++i) { set (noteId (i), s.noteStep[i]); set (onId (i), (s.cellsOn >> i) & 1); }
+    set (scale, s.scale); set (key, s.key); set (octave, s.octave); set (velocity, s.velocity); set (noteMode, s.noteMode);
+    set (length, s.lengthPercent); set (newNotes, s.newNotes); set (noteChannel, s.noteChannel);
+    for (int i = 0; i < 3; ++i) set (valueOnIds[i], s.valueOn[i] ? 1 : 0);
+    set (ccChannel, s.ccChannel);
+    set (swing, s.swing); set (glide, s.glide); set (melodyOn, s.melodyOn ? 1 : 0); set (melodyFrom, s.melodyFrom); set (melodyPlays, s.melodyPlays);
+    set (melodyOctave, s.melodyOctave); set (melodyRange, s.melodyRange - 1); set (melodyChannel, s.melodyChannel);
 }
 }

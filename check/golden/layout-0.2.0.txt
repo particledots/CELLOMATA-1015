@@ -1,0 +1,64 @@
+0 step v1 | Step | range 0.000..11.000 step 1.000 | default 7.000 | choices 4 bars;2 bars;1 bar;1/2;1/2T;1/4;1/4T;1/8;1/8T;1/16;1/16T;1/32
+1 order v1 | Cell order | range 0.000..1.000 step 1.000 | default 0.000 | choices Ripple;Together
+2 restart v1 | Restart | range 0.000..6.000 step 1.000 | default 3.000 | choices Off;1 bar;2 bars;4 bars;8 bars;16 bars;32 bars
+3 seed1 v1 | Seed 1 | range 0.000..1.000 step 1.000 | default 0.000 | switch
+4 seed2 v1 | Seed 2 | range 0.000..1.000 step 1.000 | default 0.000 | switch
+5 seed3 v1 | Seed 3 | range 0.000..1.000 step 1.000 | default 0.000 | switch
+6 seed4 v1 | Seed 4 | range 0.000..1.000 step 1.000 | default 0.000 | switch
+7 keys v1 | Keys you play | range 0.000..2.000 step 1.000 | default 0.000 | choices Seed a corner;Seed, and pass through;Pass through only
+8 autoSeed v1 | Auto seed | range 0.000..6.000 step 1.000 | default 3.000 | choices Off;1/4;1/2;1 bar;2 bars;4 bars;8 bars
+9 variation v1 | Variation | range 1.000..99.000 step 1.000 | default 1.000
+10 startCells v1 | Start pattern | range 0.000..65535.000 step 1.000 | default 32.000
+11 note1 v1 | Cell 1 note | range 0.000..47.000 step 1.000 | default 0.000
+12 note2 v1 | Cell 2 note | range 0.000..47.000 step 1.000 | default 1.000
+13 note3 v1 | Cell 3 note | range 0.000..47.000 step 1.000 | default 2.000
+14 note4 v1 | Cell 4 note | range 0.000..47.000 step 1.000 | default 3.000
+15 note5 v1 | Cell 5 note | range 0.000..47.000 step 1.000 | default 4.000
+16 note6 v1 | Cell 6 note | range 0.000..47.000 step 1.000 | default 5.000
+17 note7 v1 | Cell 7 note | range 0.000..47.000 step 1.000 | default 6.000
+18 note8 v1 | Cell 8 note | range 0.000..47.000 step 1.000 | default 7.000
+19 note9 v1 | Cell 9 note | range 0.000..47.000 step 1.000 | default 8.000
+20 note10 v1 | Cell 10 note | range 0.000..47.000 step 1.000 | default 9.000
+21 note11 v1 | Cell 11 note | range 0.000..47.000 step 1.000 | default 10.000
+22 note12 v1 | Cell 12 note | range 0.000..47.000 step 1.000 | default 11.000
+23 note13 v1 | Cell 13 note | range 0.000..47.000 step 1.000 | default 12.000
+24 note14 v1 | Cell 14 note | range 0.000..47.000 step 1.000 | default 13.000
+25 note15 v1 | Cell 15 note | range 0.000..47.000 step 1.000 | default 14.000
+26 note16 v1 | Cell 16 note | range 0.000..47.000 step 1.000 | default 15.000
+27 on1 v1 | Cell 1 on | range 0.000..1.000 step 1.000 | default 1.000 | switch
+28 on2 v1 | Cell 2 on | range 0.000..1.000 step 1.000 | default 1.000 | switch
+29 on3 v1 | Cell 3 on | range 0.000..1.000 step 1.000 | default 1.000 | switch
+30 on4 v1 | Cell 4 on | range 0.000..1.000 step 1.000 | default 1.000 | switch
+31 on5 v1 | Cell 5 on | range 0.000..1.000 step 1.000 | default 1.000 | switch
+32 on6 v1 | Cell 6 on | range 0.000..1.000 step 1.000 | default 1.000 | switch
+33 on7 v1 | Cell 7 on | range 0.000..1.000 step 1.000 | default 1.000 | switch
+34 on8 v1 | Cell 8 on | range 0.000..1.000 step 1.000 | default 1.000 | switch
+35 on9 v1 | Cell 9 on | range 0.000..1.000 step 1.000 | default 1.000 | switch
+36 on10 v1 | Cell 10 on | range 0.000..1.000 step 1.000 | default 1.000 | switch
+37 on11 v1 | Cell 11 on | range 0.000..1.000 step 1.000 | default 1.000 | switch
+38 on12 v1 | Cell 12 on | range 0.000..1.000 step 1.000 | default 1.000 | switch
+39 on13 v1 | Cell 13 on | range 0.000..1.000 step 1.000 | default 1.000 | switch
+40 on14 v1 | Cell 14 on | range 0.000..1.000 step 1.000 | default 1.000 | switch
+41 on15 v1 | Cell 15 on | range 0.000..1.000 step 1.000 | default 1.000 | switch
+42 on16 v1 | Cell 16 on | range 0.000..1.000 step 1.000 | default 1.000 | switch
+43 scale v1 | Scale | range 0.000..27.000 step 1.000 | default 17.000 | choices Major (Ionian);Dorian;Phrygian;Lydian;Mixolydian;Aeolian (Natural Minor);Locrian;Harmonic Minor;Melodic Minor;Harmonic Major;Hungarian Minor;Phrygian Dominant;Double Harmonic (Byzantine);Neapolitan Minor;Neapolitan Major;Enigmatic;Major Pentatonic;Minor Pentatonic;Blues;Hirajoshi;In Sen;Kumoi;Iwato;Whole Tone;Octatonic (Whole-Half);Octatonic (Half-Whole);Prometheus;Chromatic
+44 key v1 | Key | range 0.000..11.000 step 1.000 | default 0.000 | choices C;C#;D;D#;E;F;F#;G;G#;A;A#;B
+45 octave v1 | Lowest octave | range 0.000..6.000 step 1.000 | default 2.000
+46 velocity v1 | Velocity | range 1.000..127.000 step 1.000 | default 96.000
+47 noteMode v1 | A cell's note | range 0.000..1.000 step 1.000 | default 0.000 | choices Held;Every step
+48 length v1 | Length | range 5.000..100.000 step 1.000 | default 50.000
+49 newNotes v1 | New notes | range 1.000..16.000 step 1.000 | default 3.000
+50 noteChannel v1 | Note channel | range 1.000..16.000 step 1.000 | default 1.000
+51 topOn v1 | Top half out | range 0.000..1.000 step 1.000 | default 1.000 | switch
+52 bottomOn v1 | Bottom half out | range 0.000..1.000 step 1.000 | default 1.000 | switch
+53 wholeOn v1 | Whole grid out | range 0.000..1.000 step 1.000 | default 1.000 | switch
+54 ccChannel v1 | CC channel | range 1.000..16.000 step 1.000 | default 5.000
+55 swing v1 | Swing | range 0.000..100.000 step 1.000 | default 0.000
+56 glide v1 | Glide | range 0.000..5.000 step 1.000 | default 0.000 | choices Off;10%;25%;50%;75%;100%
+57 melodyOn v1 | Melody on | range 0.000..1.000 step 1.000 | default 0.000 | switch
+58 melodyFrom v1 | Melody from | range 0.000..2.000 step 1.000 | default 2.000 | choices Top;Bottom;Whole
+59 melodyPlays v1 | Melody plays | range 0.000..1.000 step 1.000 | default 1.000 | choices On every step;When it changes
+60 melodyOctave v1 | Melody lowest octave | range 0.000..6.000 step 1.000 | default 3.000
+61 melodyRange v1 | Melody range | range 0.000..3.000 step 1.000 | default 1.000 | choices 1 octave;2 octaves;3 octaves;4 octaves
+62 melodyChannel v1 | Melody channel | range 1.000..16.000 step 1.000 | default 2.000
+63 preset v1 | Preset | range 0.000..12.000 step 1.000 | default 0.000 | choices Init;Slow Cloud;Pluck Rain;Two Halves;Bass Cells;High Sparks;Settling;Long Run;Bar Machine;Triplet Drift;Corner Dance;Wide Chords;Lone Voice

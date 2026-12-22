@@ -26,7 +26,6 @@ namespace CelloDraw
     const juce::Font& rowFont();        // row titles
     const juce::Font& choiceFont();     // lamps
     const juce::Font& plainFont();      // values and notes
-    const juce::Font& tagFont();        // MILESTONE 2
 }
 
 class CelloLookAndFeel : public juce::LookAndFeel_V4
@@ -72,6 +71,16 @@ private:
     juce::RangedAudioParameter& param;
     const float lowest;
     juce::ParameterAttachment attachment;
+};
+
+// The Preset menu: choosing the entry already shown loads it again (to undo changes).
+class CelloPresetMenu : public CelloMenu
+{
+public:
+    CelloPresetMenu (juce::RangedAudioParameter& p, const juce::StringArray& items) : CelloMenu (p, items) {}
+    std::function<void()> onSameAgain;
+    void showPopup() override;
+    void chosen (int itemIndex);                            // what picking an entry does
 };
 
 // A lamp with its label. value >= 0: one choice of a parameter (lit while the parameter has that value).
@@ -163,6 +172,7 @@ private:
     CelloProcessor& proc;
     const int which;
     unsigned seen = 0;
+    int glide = 0;
 };
 
 // A text that follows the plugin (knob values, the place in the song).

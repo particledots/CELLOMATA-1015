@@ -1,4 +1,7 @@
-CELLOMATA 1015, version 0.1.0: install and set up
+CELLOMATA 1015, version 0.2.0: install and set up
+
+FROM 0.1.0: just install over it (steps 1 to 4). Your projects sound the same. A "CELLOMATA Mapper" you already saved in
+Scripter keeps working; there is no need to paste it again.
 
 INSTALL (once per Mac)
 1. Unzip.
@@ -36,6 +39,10 @@ GOOD TO KNOW
 - Restart: the grid begins again from the start pattern every so many bars.
 - The keys you play seed a corner; by default they are not heard themselves (see KEYS YOU PLAY on the panel). A key
   exactly on a step acts on the next step.
+- A preset never changes Scale, Key, the channels, the three CV switches or Keys you play. Choosing the same preset again
+  undoes your changes to it.
+- The melody goes out on channel 2. An instrument that listens to all channels (most do) plays it together with the cells;
+  switch the cells' lamps off, or load the preset Lone Voice, to hear it alone.
 - New notes limits how many cells may start a note on one step. 16 = every cell, as on the module.
 - Step and Restart count bars in the time signature at the playhead, as if the whole song were in it.
 - Two particledots plugins on one track must be set to different MIDI channels (they are, unless you change them).

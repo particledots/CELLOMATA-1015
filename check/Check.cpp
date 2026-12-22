@@ -5,7 +5,8 @@
 //   2. Projects saved by each earlier version load unchanged; the seed buttons never open held.
 //   3. It is a MIDI effect: no audio buses, MIDI in and out, no latency, no tail, 64 controls.
 //   4. The MIDI path: first load makes notes on Play; keys, controllers and sysex pass or stop as Keys you play says; CC on
-//      channel 5; the milestone 2 controls do nothing yet.
+//      channel 5. The presets: each loads what it should and leaves Scale, Key and the track's settings alone; opening a
+//      project never loads one.
 //   5. Heavy automation of every control, Stop, reset, bypass, a pause in Logic's calls: no note is left on.
 //   6. The panel at five zooms: the title inside its ornaments (in the drawn pixels), every text fits and none touches
 //      another or a control, no controls overlap, every menu entry fits, every control moves only its own parameter.
@@ -38,7 +39,7 @@ static int checks = 0, failures = 0;
     } while (0)
 
 using namespace CelloParams;
-static const char* const kVersions[] = { "0.1.0" };            // every version that shipped a golden list and state
+static const char* const kVersions[] = { "0.1.0", "0.2.0" };   // every version that shipped a golden list and state
 
 static std::vector<juce::RangedAudioParameter*> allParams (CelloProcessor& proc)
 {
@@ -124,10 +125,10 @@ static juce::StringArray dumpLayout (CelloProcessor& proc)
 }
 
 // The value every control gets in a golden project: away from its default. Never change this for a shipped version.
-static float goldenValue (juce::RangedAudioParameter* p, int i)
+static float goldenValue (juce::RangedAudioParameter* p, int i, const juce::String& version)
 {
     const int n = juce::jmin (p->getNumSteps(), 1000);
-    int k = (i * 7 + 3) % n;
+    int k = version == "0.1.0" ? (i * 7 + 3) % n : (i * 5 + 2) % n;
     float v = (float) k / (float) (n - 1);
     if (std::abs (v - p->getDefaultValue()) < 1.0e-3f) v = (float) ((k + 1) % n) / (float) (n - 1);
     return p->convertTo0to1 (p->convertFrom0to1 (v));
@@ -145,7 +146,8 @@ static void testControlList (const juce::File& dir, bool write)
         if (golden.existsAsFile() || state.existsAsFile()) { std::printf ("golden files for %s already exist: not touched\n", version.toRawUTF8()); return; }
         golden.replaceWithText (now.joinIntoString ("\n") + "\n", false, false, "\n");
         auto params = allParams (proc);
-        for (int i = 0; i < (int) params.size(); ++i) params[(size_t) i]->setValueNotifyingHost (goldenValue (params[(size_t) i], i));
+        // the preset first: it moves other controls, which then get their own values
+        for (int i = (int) params.size(); --i >= 0;) params[(size_t) i]->setValueNotifyingHost (goldenValue (params[(size_t) i], i, version));
         proc.setZoom (3);
         juce::MemoryBlock mb;
         proc.getStateInformation (mb);
@@ -188,7 +190,7 @@ static void testOldProjects (const juce::File& dir)
         for (int i = 0; i < kNumControls; ++i)
         {
             auto* p = params[(size_t) i];
-            const float want = isSeed (p) ? 0.0f : goldenValue (p, i);
+            const float want = isSeed (p) ? 0.0f : goldenValue (p, i, version);
             if (std::abs (p->convertFrom0to1 (p->getValue()) - p->convertFrom0to1 (want)) < 0.01f) ++same;
             else std::printf ("  %s: %f, saved %f\n", p->paramID.toRawUTF8(), p->getValue(), want);
         }
@@ -292,13 +294,14 @@ static void testMidiPath()
             same = got[i].pos == want[i].pos && got[i].m.getRawDataSize() == want[i].m.getRawDataSize() && std::memcmp (got[i].m.getRawData(), want[i].m.getRawData(), (size_t) want[i].m.getRawDataSize()) == 0;
         CHECK (same, "%s, %s: messages pass byte for byte, at their place and in order (%d of %d)", keysNames[mode].toRawUTF8(), playing ? "playing" : "stopped", (int) got.size(), (int) want.size());
     }
-    {   // the milestone 2 controls do nothing yet
+    for (const char* id : { swing, glide, melodyOn })
+    {   // the milestone 2 controls are heard
         Runner a, b;
-        for (const char* id : { swing, glide, melodyOn, melodyFrom, melodyPlays, melodyOctave, melodyRange, melodyChannel, preset }) P (b.proc, id)->setValueNotifyingHost (1.0f);
+        P (b.proc, id)->setValueNotifyingHost (1.0f);
         a.playing = b.playing = true;
         bool same = true;
-        for (int i = 0; i < 2000; ++i) { a.block(); b.block(); same = same && a.last.size() == b.last.size(); for (size_t k = 0; same && k < a.last.size(); ++k) same = a.last[k].pos == b.last[k].pos && a.last[k].m.getDescription() == b.last[k].m.getDescription(); }
-        CHECK (same, "the milestone 2 controls change nothing yet");
+        for (int i = 0; i < 400; ++i) { a.block(); b.block(); same = same && a.last.size() == b.last.size(); for (size_t k = 0; same && k < a.last.size(); ++k) same = a.last[k].pos == b.last[k].pos && a.last[k].m.getDescription() == b.last[k].m.getDescription(); }
+        CHECK (! same, "%s is heard", id);
     }
     {   // a key reaches the grid through the plugin
         Runner a, b;
@@ -308,6 +311,57 @@ static void testMidiPath()
         a.playTo (3.0); b.playTo (3.0);
         CHECK (a.proc.getDisplay().cells.load() != b.proc.getDisplay().cells.load(), "a key changes the grid");
     }
+}
+
+static void testPresets()
+{
+    CHECK (presetNames.size() == cello::presets::kNum, "%d presets", presetNames.size());
+    for (int i = 0; i < cello::presets::kNum; ++i) CHECK (presetNames[i] == cello::presets::kNames[i], "preset %d is %s in the menu and in the engine", i, cello::presets::kNames[i]);
+    const juce::StringArray kept { scale, key, keys, noteChannel, melodyChannel, ccChannel, "topOn", "bottomOn", "wholeOn" };
+    std::vector<std::vector<float>> all;
+    for (int i = 0; i < cello::presets::kNum; ++i)
+    {
+        Runner r;
+        r.proc.setZoom (3);
+        std::map<juce::String, float> own;
+        for (auto* p : allParams (r.proc)) if (p->paramID != preset && ! isSeed (p)) { p->setValueNotifyingHost (goldenValue (p, 5, "0.2.0")); own[p->paramID] = p->getValue(); }
+        setReal (r.proc, preset, i == 0 ? 1.0f : 0.0f);
+        setReal (r.proc, preset, (float) i);
+        std::vector<float> v;
+        for (auto* p : allParams (r.proc))
+        {
+            if (kept.contains (p->paramID)) CHECK (juce::approximatelyEqual (p->getValue(), own[p->paramID]), "%s leaves %s alone", cello::presets::kNames[i], p->paramID.toRawUTF8());
+            else if (p->paramID != preset) v.push_back (p->getValue());
+        }
+        all.push_back (v);
+        CHECK (juce::roundToInt (realOf (r.proc, preset)) == i && r.proc.getZoom() == 3, "the menu names it, the zoom stays");
+        // the controls now say exactly what the engine's preset says
+        const auto want = cello::presets::apply (i, r.proc.getReader().read()), got = r.proc.getReader().read();
+        bool same = want.step == got.step && want.order == got.order && want.restart == got.restart && want.autoSeed == got.autoSeed && want.variation == got.variation && want.startCells == got.startCells
+                    && want.cellsOn == got.cellsOn && want.octave == got.octave && want.velocity == got.velocity && want.noteMode == got.noteMode && want.lengthPercent == got.lengthPercent && want.newNotes == got.newNotes
+                    && want.swing == got.swing && want.glide == got.glide && want.melodyOn == got.melodyOn && want.melodyFrom == got.melodyFrom && want.melodyPlays == got.melodyPlays && want.melodyOctave == got.melodyOctave && want.melodyRange == got.melodyRange;
+        for (int k = 0; k < 16; ++k) same = same && want.noteStep[k] == got.noteStep[k];
+        CHECK (same, "%s sets every control", cello::presets::kNames[i]);
+        // A change after loading survives saving and reopening (opening never loads the preset again).
+        setReal (r.proc, velocity, 11.0f);
+        juce::MemoryBlock mb; r.proc.getStateInformation (mb);
+        CelloProcessor reopened; reopened.setStateInformation (mb.getData(), (int) mb.getSize());
+        CHECK (juce::roundToInt (realOf (reopened, velocity)) == 11 && juce::roundToInt (realOf (reopened, preset)) == i, "%s: a changed control reopens as saved", cello::presets::kNames[i]);
+        r.proc.loadPreset();
+        CHECK (juce::roundToInt (realOf (r.proc, velocity)) == cello::presets::make (i).velocity, "loading it again brings it back");
+    }
+    for (size_t i = 0; i < all.size(); ++i) for (size_t k = i + 1; k < all.size(); ++k) CHECK (all[i] != all[k], "presets %d and %d differ", (int) i, (int) k);
+    for (int i = 0; i < cello::presets::kNum; ++i)
+    {   // from a fresh track: notes in the first bar and in every one of 32 bars, nothing left on
+        Runner r;
+        setReal (r.proc, preset, (float) i);
+        std::vector<int> bars (32, 0);
+        r.playing = true;
+        while (r.ppq < 127.9) { const double from = r.ppq; for (auto& o : r.block()) if (o.m.isNoteOn()) ++bars[(size_t) juce::jlimit (0, 31, (int) ((from + (o.pos + 1) * r.bpm / 60.0 / r.sr) / 4.0))]; }
+        r.playing = false; r.block();
+        CHECK (*std::min_element (bars.begin(), bars.end()) > 0 && r.notesOn() == 0, "%s plays in every bar and stops clean", cello::presets::kNames[i]);
+    }
+    std::printf ("presets: %d, each loads, keeps Scale and Key, plays in every bar\n", cello::presets::kNum);
 }
 
 // ------------------------------------------------------------------------------------------------ 5. rough treatment
@@ -443,6 +497,9 @@ static void testPanel()
         wide.beats = 12; wide.unit = 4;
         wide.ppq = 12.0 * 9998; wide.playTo (12.0 * 9999 - 0.2);
         testTexts (wide.proc, "widest values");
+        Runner m; setReal (m.proc, melodyOn, 1.0f); setReal (m.proc, key, 1.0f); setReal (m.proc, melodyOctave, 6.0f); setReal (m.proc, melodyRange, 3.0f); setReal (m.proc, melodyChannel, 16.0f); setReal (m.proc, swing, 100.0f); setReal (m.proc, glide, 5.0f);
+        testTexts (m.proc, "melody on, stopped"); m.playTo (5.1); testTexts (m.proc, "melody playing");
+        for (int i = 0; i < cello::presets::kNum; ++i) { CelloProcessor p; setReal (p, preset, (float) i); testTexts (p, cello::presets::kNames[i]); }
     }
 
     CelloProcessor proc;
@@ -471,7 +528,7 @@ static void testPanel()
     // No two controls overlap, and all are inside the panel.
     std::vector<juce::Component*> controls;
     for (auto* c : panel.getChildren())
-        if (c->getComponentID().isNotEmpty() && ! c->getComponentID().startsWith ("length r") && ! c->getComponentID().startsWith ("variation l") && c->getComponentID() != "text") controls.push_back (c);
+        if (c->getComponentID().isNotEmpty() && ! c->getComponentID().startsWith ("piece ") && c->getComponentID() != "text") controls.push_back (c);
     int overlaps = 0;
     for (size_t i = 0; i < controls.size(); ++i)
     {
@@ -485,9 +542,9 @@ static void testPanel()
     }
     CHECK (overlaps == 0 && controls.size() == 59, "no controls overlap (%d of %d)", overlaps, (int) controls.size());
 
-    // Every control on the panel moves its own parameter and no other; the milestone 2 controls are dimmed and do not react.
-    const juce::StringArray m2 { swing, glide, melodyOn, melodyFrom, melodyPlays, melodyOctave, melodyRange, melodyChannel, preset };
+    // Every control on the panel moves its own parameter and no other.
     setReal (proc, noteMode, 1.0f);                                    // Length is live in Every step
+    setReal (proc, melodyOn, 1.0f);                                    // and the melody's settings with the melody on
     panel.tick();
     auto snapshot = [&] { std::vector<float> v; for (auto* p : allParams (proc)) v.push_back (p->getValue()); return v; };
     const auto params = allParams (proc);
@@ -496,7 +553,7 @@ static void testPanel()
     {
         const auto id = c->getComponentID().upToFirstOccurrenceOf (":", false, false);
         if (id == "zoom" || id == "grid" || id.startsWith ("scope")) continue;
-        if (m2.contains (id)) { CHECK (! c->isEnabled(), "%s is dimmed until milestone 2", id.toRawUTF8()); moved[id] = 1; if (dynamic_cast<CelloLamp*> (c)) { const auto was = snapshot(); click (*c, 8.0f, 10.0f); CHECK (was == snapshot(), "%s does not react yet", id.toRawUTF8()); } continue; }
+        if (id == preset) { moved[id] = 1; continue; }                 // checked in testPresets and below
         CHECK (c->isEnabled(), "%s is live", id.toRawUTF8());
         const auto before = snapshot();
         std::vector<float> after;
@@ -528,6 +585,22 @@ static void testPanel()
     for (auto* p : params) if (moved[p->paramID] == 0) { ++missing; std::printf ("   not on the panel: %s\n", p->paramID.toRawUTF8()); }
     CHECK (missing == 0, "all 64 controls are on the panel (%d missing)", missing);
 
+    {   // the Preset menu: another entry loads it, the same entry again brings it back
+        auto* m = dynamic_cast<CelloPresetMenu*> (findById (panel, preset));
+        CHECK (m != nullptr && m->isEnabled(), "the Preset menu is live");
+        m->chosen (4);
+        CHECK (proc.getReader().read().octave == 1 && proc.getReader().read().swing == 50 && m->getSelectedItemIndex() == 4, "choosing Bass Cells loads it");
+        setReal (proc, swing, 3.0f); m->chosen (4);
+        CHECK (proc.getReader().read().swing == 50, "choosing it again brings back what was changed");
+        m->chosen (0);
+        const cello::Settings d; const auto now = proc.getReader().read();
+        CHECK (now.octave == d.octave && now.swing == 0 && now.cellsOn == d.cellsOn && ! now.melodyOn, "Init brings back the defaults");
+    }
+    for (int on = 0; on < 2; ++on)
+    {
+        setReal (proc, melodyOn, (float) on); panel.tick();
+        for (const char* id : { "melodyFrom:0", "melodyFrom:2", "melodyPlays:1", melodyOctave, melodyRange, melodyChannel }) CHECK (findById (panel, id)->isEnabled() == (on == 1), "%s is %s", id, on ? "live" : "dimmed");
+    }
     // Dimming: Length only works in Every step, Variation only with automatic seeds.
     for (int on = 0; on < 2; ++on)
     {
@@ -578,7 +651,21 @@ static void testLive()
     }
     CHECK (wrong == 0, "playing: cells and note pads show exactly what plays (%d wrong)", wrong);
     CHECK (seedsSeen != 0, "automatic seeds light their corner");
-    CHECK (panel.placeText().startsWith ("Bar 1"), "the place: %s", panel.placeText().toRawUTF8());
+    CHECK (panel.melodyText() == "Off", "the melody's note: %s", panel.melodyText().toRawUTF8());
+    setReal (r.proc, melodyOn, 1.0f);
+    int wrongMelody = 0;
+    std::map<juce::String, int> shown;
+    for (int i = 0; i < 600; ++i)
+    {
+        r.block(); panel.tick();
+        juce::String want ("Rest");
+        for (auto& k : r.on) if (k.second && k.first.first == 2) want = noteName (k.first.second);
+        if (i > 60) { wrongMelody += panel.melodyText() != want ? 1 : 0; ++shown[want]; }
+    }
+    CHECK (wrongMelody == 0 && shown.size() > 3, "the panel shows the melody's note (%d wrong, %d different)", wrongMelody, (int) shown.size());
+    setReal (r.proc, melodyOn, 0.0f); r.ppq = 39.9; while (r.ppq < 40.0) r.block();
+    panel.tick();
+    CHECK (panel.placeText().startsWith ("Bar "), "the place: %s", panel.placeText().toRawUTF8());
     const int was = r.proc.getDisplay().cells.load(), startWas = r.proc.getReader().start();
     r.ppq = 40.3; r.block(); const int before = r.proc.getDisplay().cells.load();
     click (panel.getGrid(), c0.x, c0.y); r.block (); panel.tick();
@@ -655,6 +742,14 @@ static void writeSnapshots (const juce::File& dir)
             shoot (r.proc, "panel-playing-" + juce::String (juce::roundToInt (CelloProcessor::kZooms[z] * 100.0f)) + ".png");
         }
     }
+    for (int i : { 1, 4, 12 })
+    {
+        Runner r;
+        setReal (r.proc, preset, (float) i);
+        r.playTo (6.2);
+        shoot (r.proc, "preset-" + presetNames[i].replaceCharacter (' ', '-').toLowerCase() + "-100.png");
+    }
+    { Runner r; setReal (r.proc, preset, 12.0f); r.proc.setZoom (4); r.playTo (9.1); shoot (r.proc, "preset-lone-voice-200.png"); }
     {
         Runner r;
         for (auto p : { std::pair<const char*, float> { step, 9.0f }, { order, 1.0f }, { restart, 2.0f }, { noteMode, 1.0f }, { newNotes, 16.0f }, { scale, 12.0f }, { key, 6.0f }, { startCells, 0x8421 }, { seedIds[2], 1.0f } })
@@ -681,6 +776,7 @@ int main (int argc, char** argv)
     testOldProjects (goldenDir);
     testFlags();
     testMidiPath();
+    testPresets();
     testAutomation();
     testPanel();
     testLive();

@@ -209,6 +209,9 @@ static Settings randomSettings (std::mt19937& g)
     s.key = (int) (g() % 12); s.octave = (int) (g() % 7); s.noteMode = (int) (g() % 2); s.lengthPercent = 5 + (int) (g() % 96);
     s.cellsOn = (std::uint16_t) (g() | g()); s.velocity = 1 + (int) (g() % 127); s.keys = (int) (g() % 3);
     for (auto& n : s.noteStep) n = (int) (g() % 48);
+    s.swing = g() % 2 ? (int) (g() % 101) : 0; s.glide = (int) (g() % kNumGlides);
+    s.melodyOn = g() % 2 != 0; s.melodyFrom = (int) (g() % 3); s.melodyPlays = (int) (g() % 2); s.melodyOctave = (int) (g() % 7);
+    s.melodyRange = 1 + (int) (g() % 4); s.melodyChannel = 1 + (int) (g() % 3);
     return s;
 }
 
@@ -249,8 +252,8 @@ static void testSamePlace()
             std::multiset<int> soundingRef, soundingNow;
             size_t i = 0, j = 0;
             const double edge = from + 0.021;                 // a start just before a step waits for the step
-            for (; i < ref.size() && ref[i].q < edge; ++i) { if (ref[i].vel > 0) soundingRef.insert (ref[i].pitch); else { auto it = soundingRef.find (ref[i].pitch); if (it != soundingRef.end()) soundingRef.erase (it); } }
-            for (; j < v.size() && v[j].q < edge; ++j)     { if (v[j].vel > 0) soundingNow.insert (v[j].pitch);   else { auto it = soundingNow.find (v[j].pitch); if (it != soundingNow.end()) soundingNow.erase (it); } }
+            for (; i < ref.size() && ref[i].q < edge; ++i) { const int key = ref[i].pitch + 128 * ref[i].ch; if (ref[i].vel > 0) soundingRef.insert (key); else { auto it = soundingRef.find (key); if (it != soundingRef.end()) soundingRef.erase (it); } }
+            for (; j < v.size() && v[j].q < edge; ++j)     { const int key = v[j].pitch + 128 * v[j].ch; if (v[j].vel > 0) soundingNow.insert (key);   else { auto it = soundingNow.find (key); if (it != soundingNow.end()) soundingNow.erase (it); } }
             if (s.noteMode == noteEveryStep)                  // a note already under way is not struck again halfway
             {
                 std::vector<NoteEv> a, b;
@@ -445,7 +448,7 @@ static void testNotes()
     std::mt19937 g (3);
     for (int round = 0; round < 60; ++round)
     {
-        Settings s = randomSettings (g); s.keys = keysSeed; s.newNotes = 1 + round % 16;
+        Settings s = randomSettings (g); s.keys = keysSeed; s.newNotes = 1 + round % 16; s.melodyOn = false;
         for (int i = 0; i < 16; ++i) s.noteStep[i] = i;
         s.scale = 27; s.octave = 2;                             // chromatic: one pitch per cell
         Host h; h.s = s;
@@ -515,6 +518,124 @@ static void testValues()
     h.r.all.clear(); h.playTo (h.ppq + 8.0, fixed (256)); int off = 0; for (auto& e : h.r.all) off += e.kind == 'c' && (e.number == kFineCc[1] || e.number == kCoarseCc[1]); CHECK (off == 0, "and then nothing");
     h.s.ccChannel = 11; h.r.all.clear(); h.block (256); int old = 0, neu = 0; for (auto& e : h.r.all) if (e.kind == 'c') { if (e.channel == 5) { old += e.value != 0; } else neu += e.channel == 11; }
     CHECK (old == 0 && neu >= 2, "another channel: 0 on the old one, the values on the new one");
+}
+
+// ------------------------------------------------------------------------------------------------ 5b. milestone 2
+
+static void testSwing()
+{
+    for (int swing : { 0, 50, 100 })
+    {
+        Host h; h.s.step = step8; h.s.noteMode = noteEveryStep; h.s.lengthPercent = 100; h.s.newNotes = 1; h.s.swing = swing;
+        h.playTo (32.0, mixed (4));
+        int n = 0, bad = 0;
+        for (auto& e : notesOf (h, 0.0))
+        {
+            if (e.vel == 0) continue;
+            const int k = (int) std::floor (e.q * 2.0 + 0.1);
+            const double want = k * 0.5 + (k % 2 ? 0.5 * swing / 300.0 : 0.0);
+            ++n; bad += std::fabs (e.q - want) > 1e-4;
+        }
+        CHECK (n > 50 && bad == 0, "Swing %d: every second step is late by %.0f %% of a step (%d notes, %d elsewhere)", swing, swing / 3.0, n, bad);
+    }
+    // Swing moving all the time: every step once, in order.
+    std::mt19937 g (8);
+    for (int st : { step8, step16, step32, step16T })
+    {
+        Host h; h.s.step = st; h.s.restart = restartOff;
+        const double per = (double) stepTicks (st, 19200) / kTicksPerQuarter;
+        Tick last = -1; int wrong = 0; unsigned count = 0;
+        while (h.ppq < 32.0) { h.s.swing = (int) (g() % 101); h.block (64); if (h.e.stepsPlayed() != count) { count = h.e.stepsPlayed(); wrong += last >= 0 && h.e.lastStepTick() != last + stepTicks (st, 19200); last = h.e.lastStepTick(); } }
+        CHECK (wrong == 0 && std::abs ((int) count - (int) std::lround (32.0 / per)) <= 1, "Swing moving: %u steps, %d lost or doubled", count, wrong);
+    }
+    // Keys on the straight grid do the same whatever the Swing.
+    std::vector<std::uint16_t> want;
+    for (int swing : { 0, 3, 6, 33, 100 }) for (int nudge = -1; nudge <= 1; ++nudge)
+    {
+        Host h; h.s.swing = swing; h.s.autoSeed = autoOff; h.s.restart = restartOff;
+        std::vector<KeyAt> keys; for (int i = 0; i < 10; ++i) { keys.push_back ({ 1.0 + i * 1.5, true, 60 + i, nudge }); keys.push_back ({ 1.5 + i * 1.5, false, 60 + i, -nudge }); }
+        std::vector<std::uint16_t> got; for (double q = 0.45; q < 20.0; q += 0.5) { h.playTo (q, fixed (64), keys); got.push_back (h.e.cells()); }
+        if (want.empty()) want = got;
+        CHECK (got == want, "Swing %d, rounding %d: keys on the grid act alike", swing, nudge);
+    }
+}
+
+static void testGlide()
+{
+    for (int gl = 0; gl < kNumGlides; ++gl) for (int swing : { 0, 60 })
+    {
+        Host h; h.s.step = step4; h.s.glide = gl; h.s.swing = swing;
+        std::map<int, int> coarse; int value[3] = { -1, -1, -1 };
+        double from[3] = {}, to[3] = {}, start = 0.0, end = 0.0, worst = 0.0; unsigned steps = 0; int late = 0, between = 0, perBlock = 0;
+        while (h.ppq < 64.0)
+        {
+            const size_t mark = h.r.all.size();
+            const auto was = h.e.cells();
+            h.block (128);
+            const double q = h.ppq;                              // where the block ended
+            std::map<int, int> seen;
+            for (size_t i = mark; i < h.r.all.size(); ++i) { const auto& e = h.r.all[i]; if (e.kind != 'c') continue; for (int k = 0; k < 3; ++k) { if (e.number == kCoarseCc[k]) coarse[k] = e.value; if (e.number == kFineCc[k]) { value[k] = coarse[k] * 128 + e.value; ++seen[k]; } } }
+            for (auto& s : seen) perBlock = std::max (perBlock, s.second);
+            if (h.e.stepsPlayed() != steps)
+            {
+                const int n = (int) (h.e.lastStepTick() / 4800); steps = h.e.stepsPlayed();
+                auto heard = [&] (int k) { return k + (k % 2 ? swing / 300.0 : 0.0); };
+                start = heard (n); end = start + kGlides[gl] * (heard (n + 1) - start);
+                for (int k = 0; k < 3; ++k) { from[k] = n > 0 ? valueOf (was, k) : to[k]; to[k] = valueOf (h.e.cells(), k); }
+                if (n == 0) for (int k = 0; k < 3; ++k) from[k] = value[k] / 16383.0;
+            }
+            // what a knob shows now against the straight line: never further off than what 6 ms (or a block) can move
+            for (int k = 0; k < 3; ++k)
+            {
+                const double line = q >= end ? to[k] : from[k] + (to[k] - from[k]) * std::max (0.0, q - start) / std::max (1e-9, end - start);
+                const double slack = 0.003 + (end > start ? std::fabs (to[k] - from[k]) / (end - start) * 0.0135 * 2.0 : 0.0);
+                if (steps > 1) worst = std::max (worst, std::fabs (value[k] / 16383.0 - line) - slack);
+                if (q > end + 0.02 && value[k] != toFourteenBit (to[k])) ++late;
+                if (q > start && q < end) ++between;
+            }
+        }
+        CHECK (worst <= 0.0 && late == 0 && perBlock <= 1, "Glide %.0f %%, Swing %d: a straight line, there on time, one value a block (%.4f off, %d late, %d)", kGlides[gl] * 100.0, swing, worst, late, perBlock);
+        CHECK ((between > 0) == (gl > 0), "Glide %.0f %%: it moves between the steps", kGlides[gl] * 100.0);
+    }
+}
+
+static void testMelody()
+{
+    std::mt19937 g (21);
+    for (int round = 0; round < 120; ++round)
+    {
+        Settings s = randomSettings (g); s.melodyOn = true; s.melodyChannel = 9; s.noteChannel = 1; s.cellsOn = 0; s.order = orderRipple; s.keys = keysSeed;
+        if (round % 4 == 0) { s.startCells = 0; s.autoSeed = auto4Bars; s.restart = restart8; }
+        Host h; h.s = s;
+        int bad = 0, notes = 0, rests = 0, repeats = 0, on = -1; unsigned steps = 0;
+        const auto& sc = scales::kScales[s.scale];
+        while (h.ppq < 48.0)
+        {
+            h.r.all.clear();
+            h.block (32);
+            for (auto& e : h.r.all) if (e.kind == 'n')
+            {
+                bad += e.channel != 9;
+                if (e.value > 0) { bad += on >= 0; repeats += 0; on = e.number; ++notes; bool in = false; for (int j = 0; j < sc.count; ++j) in = in || (e.number - s.key + 120) % 12 == sc.notes[(size_t) j]; bad += ! in; }
+                else { bad += on != e.number; on = -1; }
+            }
+            const int want = melodyPitch (h.e.cells(), s);
+            bad += on != want || h.e.melodyNote() != want;                          // one note, the pattern's, held until the next
+            if (h.e.stepsPlayed() != steps) { steps = h.e.stepsPlayed(); rests += want < 0; }
+        }
+        CHECK (bad == 0 && notes > 0, "round %d: the melody is the pattern's note of the scale, one at a time, on its own channel (%d notes, %d wrong)", round, notes, bad);
+        if (s.melodyPlays == melodyEveryStep) CHECK (notes == (int) steps - rests, "round %d: a note on every step but the rests (%d notes, %d steps, %d rests)", round, notes, (int) steps, rests);
+        if (round % 4 == 0) CHECK (rests > 0, "round %d: a dark grid is a rest", round);
+        h.stop(); CHECK (h.e.melodyNote() < 0, "Stop ends the melody");
+    }
+    for (int from = 0; from < 3; ++from) for (int range = 1; range <= 4; ++range)
+    {
+        Settings s; s.melodyFrom = from; s.melodyRange = range; int lo = 999, hi = 0;
+        for (unsigned x = 1; x < 65536; ++x) { const int p = melodyPitch ((std::uint16_t) x, s); if (p < 0) continue; lo = std::min (lo, p); hi = std::max (hi, p); }
+        CHECK (lo >= 60 && lo <= 63 && hi == 60 + 12 * range, "from C3, %d octaves: %d to %d", range, lo, hi);
+    }
+    // Switched off while playing: it ends at once.
+    Host h; h.s.melodyOn = true; h.playTo (4.1, fixed (64)); CHECK (h.e.melodyNote() >= 0, "the melody plays"); h.s.melodyOn = false; h.block (64); CHECK (h.e.melodyNote() < 0, "Melody off ends its note at once");
 }
 
 // ------------------------------------------------------------------------------------------------ 6. rough treatment
@@ -591,7 +712,7 @@ static void testCpu()
     for (int kind = 0; kind < 2; ++kind)
     {
         Host h;
-        if (kind == 1) { h.s.step = step32; h.s.noteMode = noteEveryStep; h.s.newNotes = 16; h.s.restart = restartOff; h.s.autoSeed = autoQuarter; h.bpm = 240.0; }
+        if (kind == 1) { h.s.step = step32; h.s.noteMode = noteEveryStep; h.s.newNotes = 16; h.s.restart = restartOff; h.s.autoSeed = autoQuarter; h.bpm = 240.0; h.s.melodyOn = true; h.s.melodyPlays = melodyEveryStep; h.s.glide = 5; h.s.swing = 50; }
         const std::vector<InputEvent> ev { { 0, InputEvent::noteOn, 0, 60 }, { 20, InputEvent::noteOff, 0, 60 } };
         const int n = kind == 1 ? 64 : 256;
         const double seconds = 120.0;
@@ -621,6 +742,9 @@ int main()
     testPassing();
     testNotes();
     testValues();
+    testSwing();
+    testGlide();
+    testMelody();
     testFuzz();
     testCpu();
     if (failures == 0) std::printf ("engine tests: %lld checks passed\n", checks);

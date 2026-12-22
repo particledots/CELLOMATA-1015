@@ -22,6 +22,7 @@ namespace
     constexpr float kRingL = kCellsX - 26.0f, kRingR = kCellsR + 26.0f, kRingT = kCellsY - 26.0f, kRingB = kCellsB + 26.0f;
     constexpr float kMidX = (kCellsX + kCellsR) * 0.5f, kMidY = (kCellsY + kCellsB) * 0.5f;
     constexpr float kMelodyLine = 600.0f;
+    constexpr int kMelodyNowX = 862, kMelodyNowW = 60;            // the melody's note, set into the frame's top line
 
     constexpr int kPadW = 70, kPadH = 34, kPadGap = 8, kPadsX = 618, kPadsY = 122;
     constexpr int kScopeX = 402, kScopeW = 112, kScopeH = 38;
@@ -68,7 +69,6 @@ namespace
         p.lineTo (x, y1);
         return p;
     }
-    juce::Colour dim (juce::Colour c) { return c.withMultipliedAlpha (dimAlpha); }
 
     juce::StringArray numbers (int lo, int hi)
     {
@@ -121,10 +121,13 @@ CelloText& CelloPanel::text (std::function<juce::String()> source, juce::Rectang
 {
     return own (new CelloText (std::move (source), c, j), "text", r);
 }
-void CelloPanel::later (juce::Component& c)
+// A piece of artwork behind the controls that dims with them.
+CelloPanel::Piece& CelloPanel::piece (const juce::String& name, juce::Rectangle<int> r, std::function<void (Piece&, juce::Graphics&)> draw)
 {
-    c.setEnabled (false);
+    auto& c = own (new Piece, "piece " + name, r);
     c.setInterceptsMouseClicks (false, false);
+    c.draw = std::move (draw);
+    return c;
 }
 
 CelloPanel::CelloPanel (CelloProcessor& p) : proc (p)
@@ -151,7 +154,10 @@ CelloPanel::CelloPanel (CelloProcessor& p) : proc (p)
         if (z >= 0 && onZoomChosen) onZoomChosen (z);
     };
     addAndMakeVisible (zoomMenu);
-    later (menu (preset, presetNames, 76, 51, 156));
+    {
+        auto& m = own (new CelloPresetMenu (param (preset), presetNames), preset, { 76, 51, 156, kPill });
+        m.onSameAgain = [this] { proc.loadPreset(); };
+    }
     place = &text ([this]() -> juce::String
     {
         const auto& d = proc.getDisplay();
@@ -166,7 +172,7 @@ CelloPanel::CelloPanel (CelloProcessor& p) : proc (p)
     menu (restart, restartNames, 108, 145, 108);
     lamp (order, "Ripple (long runs)", 0, kLeft + 5, 214);
     lamp (order, "Together (settles)", 1, kLeft + 5, 234);
-    later (knob (swing, kSwingX, kSwingY));
+    knob (swing, kSwingX, kSwingY);
 
     // ---- seed
     menu (autoSeed, autoSeedNames, 124, 421, 92);
@@ -189,12 +195,8 @@ CelloPanel::CelloPanel (CelloProcessor& p) : proc (p)
     menu (noteChannel, numbers (1, 16), 868, 355, 54);
     lamp (noteMode, noteModeNames[0], 0, kRight + 5, 428);
     lamp (noteMode, noteModeNames[1], 1, kRight + 5, 450);
-    {
-        auto& piece = own (new Piece, "length ring", { kLengthX - 34, kKnobY - 34, 68, 84 });
-        piece.setInterceptsMouseClicks (false, false);
-        piece.draw = [] (Piece& c, juce::Graphics& g) { drawKnobRing (c, g, 34.0f, 34.0f, "LENGTH", c.isEnabled() ? 1.0f : dimAlpha); };
-        lengthParts.push_back (&piece);
-    }
+    lengthParts.push_back (&piece ("length ring", { kLengthX - 34, kKnobY - 34, 68, 84 },
+                                   [] (Piece& c, juce::Graphics& g) { drawKnobRing (c, g, 34.0f, 34.0f, "LENGTH", c.isEnabled() ? 1.0f : dimAlpha); }));
     auto value = [this] (const char* id, const char* unit, int cx)
     {
         auto* prm = &param (id);
@@ -207,11 +209,11 @@ CelloPanel::CelloPanel (CelloProcessor& p) : proc (p)
     lengthParts.push_back (value (length, "%", kLengthX));
     value (newNotes, " a step", kNewNotesX);
     value (velocity, "", kVelocityX);
+    variationParts.push_back (&piece ("variation label", { kLeft, 458, 80, 16 },
+                                      [] (Piece& c, juce::Graphics& g) { put (c, g, "VARIATION", rowFont(), 0.0f, 12.0f, shade (c, goldText())); }));
     {
-        auto& piece = own (new Piece, "variation label", { kLeft, 458, 80, 16 });
-        piece.setInterceptsMouseClicks (false, false);
-        piece.draw = [] (Piece& c, juce::Graphics& g) { put (c, g, "VARIATION", rowFont(), 0.0f, 12.0f, shade (c, goldText())); };
-        variationParts.push_back (&piece);
+        auto* sw = &param (swing);
+        text ([sw] { return juce::String (juce::roundToInt (sw->convertFrom0to1 (sw->getValue()))) + "%"; }, { kLeft + 82, 297, 40, 14 }, muted(), juce::Justification::centredLeft);
     }
 
     // ---- CV outputs
@@ -221,17 +223,34 @@ CelloPanel::CelloPanel (CelloProcessor& p) : proc (p)
         lamp (valueOnIds[i], "On", -1, 526, scopeY (i) + 19);
     }
     menu (ccChannel, numbers (1, 16), 348, 637, 54);
-    later (menu (glide, glideNames, 464, 637, 86));
+    menu (glide, glideNames, 464, 637, 86);
 
-    // ---- melody (milestone 2)
-    later (lamp (melodyOn, "Melody on", -1, kRight + 5, 568));
+    // ---- melody. Everything but its switch is dimmed while it is off.
+    melodyParts.push_back (&piece ("melody labels", { kRight, 556, 310, 128 }, [] (Piece& c, juce::Graphics& g)
+    {
+        auto row = [&] (const char* t, float x, float y) { put (c, g, t, rowFont(), x, y, shade (c, goldText())); };
+        row ("FROM", 96.0f, 16.0f);
+        row ("PLAYS", 0.0f, 50.0f);
+        row ("LOWEST", 0.0f, 84.0f);
+        row ("RANGE", 146.0f, 84.0f);
+        row ("CHANNEL", 0.0f, 116.0f);
+        put (c, g, "Uses the Scale and Key above", plainFont(), 146.0f, 116.0f, shade (c, muted()));
+    }));
+    lamp (melodyOn, "Melody on", -1, kRight + 5, 568);
     const int fromX[3] = { kRight + 146, kRight + 190, kRight + 257 };
-    for (int i = 0; i < 3; ++i) later (lamp (melodyFrom, melodyFromNames[i], i, fromX[i], 568));
-    later (lamp (melodyPlays, melodyPlaysNames[0], 0, kRight + 58, 602));
-    later (lamp (melodyPlays, melodyPlaysNames[1], 1, kRight + 176, 602));
-    later (menu (melodyOctave, lowestNotes (0), kRight + 62, 625, 64));
-    later (menu (melodyRange, melodyRangeNames, kRight + 196, 625, 108));
-    later (menu (melodyChannel, numbers (1, 16), kRight + 70, 657, 56));
+    for (int i = 0; i < 3; ++i) melodyParts.push_back (&lamp (melodyFrom, melodyFromNames[i], i, fromX[i], 568));
+    melodyParts.push_back (&lamp (melodyPlays, melodyPlaysNames[0], 0, kRight + 58, 602));
+    melodyParts.push_back (&lamp (melodyPlays, melodyPlaysNames[1], 1, kRight + 176, 602));
+    melodyParts.push_back (melodyOctaveMenu = &menu (melodyOctave, lowestNotes (0), kRight + 62, 625, 64));
+    melodyParts.push_back (&menu (melodyRange, melodyRangeNames, kRight + 196, 625, 108));
+    melodyParts.push_back (&menu (melodyChannel, numbers (1, 16), kRight + 70, 657, 56));
+    melodyNow = &text ([this]() -> juce::String
+    {
+        const auto& d = proc.getDisplay();
+        if (! proc.getReader().read().melodyOn) return "Off";
+        if (! d.running.load()) return "Stopped";
+        return d.melody.load() < 0 ? juce::String ("Rest") : noteName (d.melody.load());
+    }, { kMelodyNowX, (int) kMelody.y - 6, kMelodyNowW, 14 }, CelloStyle::text(), juce::Justification::centred);
 
     updateDims();
     startTimerHz (30);
@@ -243,7 +262,8 @@ CelloPanel::~CelloPanel()
     setLookAndFeel (nullptr);
 }
 
-// A control that does nothing at the moment is dimmed: Length in Held, Variation without automatic seeds.
+// A control that does nothing at the moment is dimmed: Length in Held, Variation without automatic seeds, the melody's
+// settings while it is off.
 void CelloPanel::updateDims()
 {
     const auto s = proc.getReader().read();
@@ -253,10 +273,12 @@ void CelloPanel::updateDims()
     };
     set (lengthParts, s.noteMode == cello::noteEveryStep);
     set (variationParts, s.autoSeed != cello::autoOff);
+    set (melodyParts, s.melodyOn);
     if (s.key != shownKey)
     {
         shownKey = s.key;
         octaveMenu->rename (lowestNotes (s.key));
+        melodyOctaveMenu->rename (lowestNotes (s.key));
     }
 }
 
@@ -297,11 +319,9 @@ void CelloPanel::drawKnobRing (const juce::Component& c, juce::Graphics& g, floa
 void CelloPanel::paintBackdrop (juce::Graphics& g)
 {
     const auto& c = backdrop;
-    const auto left = juce::Justification::centredLeft, mid = juce::Justification::centred, right = juce::Justification::centredRight;
+    const auto left = juce::Justification::centredLeft, mid = juce::Justification::centred;
     auto row   = [&] (const char* s, int x, int y) { put (c, g, s, rowFont(), (float) x, (float) y, goldText()); };
-    auto faded = [&] (const char* s, int x, int y) { put (c, g, s, rowFont(), (float) x, (float) y, dim (goldText())); };
     auto note  = [&] (const juce::String& s, float x, float y, juce::Justification j) { put (c, g, s, plainFont(), x, y, muted(), j); };
-    auto tag   = [&] (float x, float y, juce::Justification j) { put (c, g, "MILESTONE 2", tagFont(), x, y, muted(), j); };
 
     g.setColour (panel());
     g.fillRoundedRectangle (backdrop.getLocalBounds().toFloat(), 12.0f);
@@ -314,9 +334,9 @@ void CelloPanel::paintBackdrop (juce::Graphics& g)
     g.fillEllipse (226.2f, 23.2f, 3.6f, 3.6f);
     g.fillEllipse (730.2f, 23.2f, 3.6f, 3.6f);
     put (c, g, "PARTICLEDOTS", font (11.0f, false, 2.5f), 22.0f, 29.0f, muted());
-    faded ("PRESET", 22, 66);
-    tag (242.0f, 66.0f, left);
-    note ("Stopped: a click draws the start pattern.  Playing: a click flips a cell.", 356.0f, 66.0f, left);
+    row ("PRESET", 22, 66);
+    note ("Keeps Scale and Key", 242.0f, 66.0f, left);
+    note ("Stopped: a click draws the start pattern.  Playing: a click flips a cell.", 372.0f, 66.0f, left);
 
     // ---- section frames, each with its title set into the top line
     for (const auto& f : { kClock, kSeed, kGrid, kCv, kNotes, kMelody })
@@ -328,12 +348,8 @@ void CelloPanel::paintBackdrop (juce::Graphics& g)
         g.fillRect (tx - 6.0f, f.y - 5.0f, tw + 12.0f, 10.0f);
         put (c, g, f.title, capsFont(), tx, f.y + 4.5f, goldText());
     }
-    {
-        const float tw = widthOf ("MILESTONE 2", tagFont()), tr = kMelody.x + kMelody.w - 18.0f;
-        g.setColour (panel());
-        g.fillRect (tr - tw - 6.0f, kMelody.y - 5.0f, tw + 12.0f, 10.0f);
-        tag (tr, kMelody.y + 4.5f, right);
-    }
+    g.setColour (panel());                                       // room for the melody's note
+    g.fillRect ((float) kMelodyNowX, kMelody.y - 5.0f, (float) kMelodyNowW, 10.0f);
 
     // ---- flow lines. Clock: a step for every cell. Seed: round to the four corners. The cells: to the notes and the values.
     // The values: to the melody.
@@ -374,10 +390,8 @@ void CelloPanel::paintBackdrop (juce::Graphics& g)
     row ("STEP", kLeft, 126);
     row ("RESTART", kLeft, 160);
     row ("CELL ORDER", kLeft, 196);
-    drawKnobRing (c, g, (float) kSwingX, (float) kSwingY, {}, dimAlpha);
-    faded ("SWING", kLeft + 82, 292);
-    put (c, g, "0%", plainFont(), (float) kLeft + 82.0f, 307.0f, dim (muted()));
-    tag ((float) kLeft + 82.0f, 322.0f, left);
+    drawKnobRing (c, g, (float) kSwingX, (float) kSwingY, {}, 1.0f);
+    row ("SWING", kLeft + 82, 292);
     note (juce::String::fromUTF8 ("Follows Logic\xe2\x80\x99s tempo and bars"), kClock.x + kClock.w * 0.5f, 358.0f, mid);
 
     // ---- seed
@@ -426,16 +440,7 @@ void CelloPanel::paintBackdrop (juce::Graphics& g)
         g.drawRoundedRectangle ((float) kScopeX + 0.5f, y + 0.5f, (float) kScopeW - 1.0f, (float) kScopeH - 1.0f, 5.0f, 0.6f);
     }
     row ("CHANNEL", 282, 652);
-    faded ("GLIDE", 420, 652);
-    tag (550.0f, 678.0f, right);
-
-    // ---- melody
-    faded ("FROM", kRight + 96, 572);
-    faded ("PLAYS", kRight, 606);
-    faded ("LOWEST", kRight, 640);
-    faded ("RANGE", kRight + 146, 640);
-    faded ("CHANNEL", kRight, 672);
-    put (c, g, "Uses the Scale and Key above", plainFont(), (float) kRight + 146.0f, 672.0f, dim (muted()));
+    row ("GLIDE", 420, 652);
 }
 
 // ================================================================================================ editor

@@ -74,7 +74,6 @@ namespace CelloDraw
     const juce::Font& rowFont()    { static const juce::Font f = font (11.0f, false, 1.5f); return f; }
     const juce::Font& choiceFont() { static const juce::Font f = font (11.0f, false, 1.0f); return f; }
     const juce::Font& plainFont()  { static const juce::Font f = font (11.0f); return f; }
-    const juce::Font& tagFont()    { static const juce::Font f = font (11.0f, false, 1.2f); return f; }
 }
 
 // ------------------------------------------------------------------------------------------------ look (as Anamnesis)
@@ -184,6 +183,27 @@ void CelloMenu::rename (const juce::StringArray& items)
     for (int i = 0; i < items.size(); ++i) changeItemText (i + 1, items[i]);
     setSelectedItemIndex (-1, juce::dontSendNotification);
     setSelectedItemIndex (now, juce::dontSendNotification);
+}
+
+void CelloPresetMenu::showPopup()
+{
+    juce::PopupMenu m;
+    for (int i = 0; i < getNumItems(); ++i) m.addItem (i + 1, getItemText (i), true, i == getSelectedItemIndex());
+    m.setLookAndFeel (&getLookAndFeel());
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withItemThatMustBeVisible (getSelectedId())
+                         .withInitiallySelectedItem (getSelectedId()).withMinimumWidth (getWidth()).withMaximumNumColumns (1),
+                     [safe = juce::Component::SafePointer<CelloPresetMenu> (this)] (int result)
+                     {
+                         if (safe == nullptr) return;
+                         safe->hidePopup();
+                         if (result > 0) safe->chosen (result - 1);
+                     });
+}
+
+void CelloPresetMenu::chosen (int i)
+{
+    if (i != getSelectedItemIndex()) setSelectedItemIndex (i, juce::sendNotificationSync);
+    else if (onSameAgain) onSameAgain();
 }
 
 CelloLamp::CelloLamp (juce::RangedAudioParameter& p, juce::String l, int v)
@@ -391,8 +411,10 @@ CelloScope::CelloScope (CelloProcessor& p, int w) : proc (p), which (w) {}
 bool CelloScope::look()
 {
     const unsigned n = proc.getDisplay().count.load();
-    if (n == seen) return false;
+    const int gl = proc.getReader().glideNow();
+    if (n == seen && gl == glide) return false;
     seen = n;
+    glide = gl;
     repaint();
     return true;
 }
@@ -409,7 +431,8 @@ void CelloScope::paint (juce::Graphics& g)
     {
         const auto packed = d.history[(seen - (unsigned) (have - i)) % CelloDisplay::kHistory].load();
         y = 4.0f + h * (1.0f - (float) ((packed >> (14 * which)) & 16383u) / 16383.0f);
-        if (i == 0) p.startNewSubPath (x, y); else p.lineTo (x, y);
+        // with Glide the value takes part of the step to get there
+        if (i == 0) p.startNewSubPath (x, y); else p.lineTo (x + stepW * (float) cello::kGlides[juce::jlimit (0, cello::kNumGlides - 1, glide)], y);
         x += stepW;
         p.lineTo (x, y);
     }

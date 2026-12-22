@@ -11,6 +11,10 @@
 //     struck earlier than kSeedLead before it: keys exactly on a step act on the next one, whichever side of the step the
 //     host's rounding puts them.
 //   - Cells flipped by hand change the running grid at once, until the next restart.
+//   - Swing delays every second step, counted from the start of the stretch, by up to a third of a step. A new Swing
+//     setting counts from the next step on, so no step is lost or doubled.
+//   - Glide moves the three values to the next step's in a straight line over part of the step.
+//   - The melody is one more voice: each step's value picks a note of the scale. A half (or grid) that is all dark is a rest.
 //   - Every note-on is remembered with its channel and pitch and ended from that record, so changing a control can never
 //     leave a note on.
 
@@ -33,6 +37,9 @@ namespace cello
     enum AutoSeed { autoOff, autoQuarter, autoHalf, autoBar, auto2Bars, auto4Bars, auto8Bars, kNumAutoSeeds };
     enum Keys { keysSeed, keysSeedAndPass, keysPass };
     enum NoteMode { noteHeld, noteEveryStep };
+    enum MelodyPlays { melodyEveryStep, melodyOnChange };
+    inline constexpr int kNumGlides = 6;
+    inline constexpr double kGlides[kNumGlides] = { 0.0, 0.10, 0.25, 0.50, 0.75, 1.0 };      // parts of a step
 
     Tick stepTicks (int step, Tick barTicks);
     Tick restartTicks (int restart, Tick barTicks);      // 0 = Off
@@ -59,7 +66,14 @@ namespace cello
         int velocity = 96, noteMode = noteHeld, lengthPercent = 50, newNotes = 3, noteChannel = 1;
         bool valueOn[kNumValues] = { true, true, true };
         int ccChannel = kDefaultCcChannel;
+        int swing = 0;                                   // 0..100 (100 = a third of a step: triplet swing)
+        int glide = 0;                                   // an entry of kGlides
+        bool melodyOn = false;
+        int melodyFrom = valueWhole, melodyPlays = melodyOnChange, melodyOctave = 3, melodyRange = 2, melodyChannel = 2;
     };
+
+    // The melody's note for this grid, or -1 for a rest.
+    int melodyPitch (std::uint16_t cells, const Settings&);
 
     // What the host says at the start of an audio block.
     struct Block
@@ -109,6 +123,7 @@ namespace cello
         bool running() const { return isRunning; }
         std::uint16_t cells() const { return grid; }
         std::uint16_t sounding() const;                  // cells whose note is on
+        int melodyNote() const { return voices[kMelodyVoice].on ? voices[kMelodyVoice].pitch : -1; }
         unsigned seedsNow() const { return seedsShown; } // the seeds that went into the last step
         Tick lastStepTick() const { return stepShown; }
         unsigned stepsPlayed() const { return stepCount; }
@@ -138,19 +153,26 @@ namespace cello
         static Clock clockFor (const Settings&, Tick bar);
         static Stretch stretchAt (const Clock&, Tick t);
         static Tick nextStep (const Clock&, Tick from);                                      // the first step at or after
+        static double swungTicks (const Clock&, Tick at, double swing);                      // when the step at `at` is heard
+        std::uint16_t cellsBefore (const Key&, const Settings&, Tick at) const;              // the grid of the step before
         unsigned autoSeedsAt (const Key&, Tick at) const;
         static std::uint16_t pick (std::uint16_t from, int most, Tick n);
         void workOut (const Key&, const Settings&, Stretch, Tick n, std::uint16_t& cellsOut, std::uint16_t& chosenOut) const;
 
         static int offsetOf (double q, const Segment&);
+        static constexpr int kMelodyVoice = kCells;
+        void startVoice (int voice, int pitch, int channel, int offset, double off, const Settings&, Sink&);
         void startNote (int cell, int offset, double off, const Settings&, Sink&);
-        void endNote (int cell, int offset, Sink&);
+        void startMelody (int offset, const Settings&, Sink&);
+        void endNote (int voice, int offset, Sink&);
         void endAll (int offset, Sink&);
         void playStep (const Settings&, Tick at, int offset, Sink&);
         void jumpTo (const Settings&, double q, const Segment&, Sink&);
         void render (const Settings&, const Segment&, const InputEvent*, int numEvents, int upTo, Sink&);
         void takeEvent (const InputEvent&, int index, double q, bool seeds, int keysMode, Sink&);
-        void considerValues (int offset);
+        void considerValues (int offset, double q, bool exactly = false);
+        double valueNow (int which, double q) const;
+        void glideFrom (const double (&from)[kNumValues], double start, double end);
         void queueSeed (double at, int id, bool down);
         void applySeed (const SeedEvent&);
         void forgetSeeds (bool keysToo);
@@ -166,9 +188,13 @@ namespace cello
         unsigned seedsShown = 0, stepCount = 0;
 
         // notes
-        std::array<Voice, kCells> voices {};
+        std::array<Voice, kCells + 1> voices {};         // the cells', then the melody's
         std::uint8_t voiceCount[17][128] {};             // our notes on, per channel (1..16) and pitch
         bool passedOn[16][128] {};                       // keys passed on and still down
+
+        // the values: from .. to between two places in the song (quarter notes)
+        double fromValue[kNumValues] = {}, toValue[kNumValues] = {}, glideStart = 0.0, glideEnd = 0.0;
+        double swingNow = 0.0;                           // the part of a step the next off-beat step is late by
 
         // seeds
         static constexpr int kMaxSeedEvents = 512;

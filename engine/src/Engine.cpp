@@ -71,6 +71,18 @@ namespace cello
         return p;
     }
 
+    int melodyPitch (std::uint16_t cells, const Settings& s)
+    {
+        const int from = std::max (0, std::min (kNumValues - 1, s.melodyFrom));
+        const unsigned heard = from == valueTop ? 0x00FFu : (from == valueBottom ? 0xFF00u : 0xFFFFu);
+        if ((cells & heard) == 0) return -1;
+        const auto& scale = scales::kScales[std::max (0, std::min (scales::kNumScales - 1, s.scale))];
+        const int d = (int) std::lround (valueOf (cells, from) * scale.count * std::max (1, std::min (4, s.melodyRange)));
+        int p = 24 + 12 * s.melodyOctave + s.key + 12 * (d / scale.count) + scale.notes[(std::size_t) (d % scale.count)];
+        while (p > 127) p -= 12;
+        return std::max (0, p);
+    }
+
     // ------------------------------------------------------------------------------------------------ the place in the song
 
     Engine::Clock Engine::clockFor (const Settings& s, Tick bar)
@@ -91,6 +103,15 @@ namespace cello
         const Stretch st = stretchAt (c, from);
         const Tick b = st.start + ceilDiv (from - st.start, c.step) * c.step;
         return st.length > 0 ? std::min (b, st.start + st.length) : b;
+    }
+
+    double Engine::swungTicks (const Clock& c, Tick at, double swing)
+    {
+        if (swing <= 0.0) return (double) at;
+        const Stretch st = stretchAt (c, at);
+        if ((((at - st.start) / c.step) & 1) == 0) return (double) at;
+        const Tick end = st.length > 0 ? std::min (at + c.step, st.start + st.length) : at + c.step;
+        return (double) at + swing * (double) (end - at);
     }
 
     int Engine::autoCorner (int variation, Tick index)
@@ -150,6 +171,14 @@ namespace cello
         chosenOut = s.noteMode == noteHeld ? held : (std::uint16_t) 0;
     }
 
+    std::uint16_t Engine::cellsBefore (const Key& k, const Settings& s, Tick at) const
+    {
+        const Stretch st = stretchAt (k.c, at - 1);
+        std::uint16_t x = 0, held = 0;
+        workOut (k, s, st, (at - 1 - st.start) / k.c.step, x, held);
+        return x;
+    }
+
     std::uint16_t Engine::gridAt (const Settings& s, Tick bar, Tick at) const
     {
         const Key k { clockFor (s, bar), s.order, s.variation, s.startCells };
@@ -171,31 +200,41 @@ namespace cello
 
     void Engine::startNote (int cell, int offset, double off, const Settings& s, Sink& out)
     {
-        endNote (cell, offset, out);
-        auto& v = voices[(std::size_t) cell];
-        const int channel = std::max (1, std::min (16, s.noteChannel));
-        const int pitch = pitchOf (s.noteStep[cell], s.scale, s.key, s.octave);
+        startVoice (cell, pitchOf (s.noteStep[cell], s.scale, s.key, s.octave), s.noteChannel, offset, off, s, out);
+    }
+
+    void Engine::startMelody (int offset, const Settings& s, Sink& out)
+    {
+        const int pitch = s.melodyOn ? melodyPitch (grid, s) : -1;
+        if (pitch >= 0) startVoice (kMelodyVoice, pitch, s.melodyChannel, offset, -1.0, s, out);
+    }
+
+    void Engine::startVoice (int voice, int pitch, int wantChannel, int offset, double off, const Settings& s, Sink& out)
+    {
+        endNote (voice, offset, out);
+        auto& v = voices[(std::size_t) voice];
+        const int channel = std::max (1, std::min (16, wantChannel));
         auto& count = voiceCount[channel][pitch];
-        if (count > 0) out.note (offset, channel, pitch, 0);          // two cells on one note: strike it again
+        if (count > 0) out.note (offset, channel, pitch, 0);          // two voices on one note: strike it again
         ++count;
         v = { true, channel, pitch, off };
         out.note (offset, channel, pitch, std::max (1, std::min (127, s.velocity)));
     }
 
-    void Engine::endNote (int cell, int offset, Sink& out)
+    void Engine::endNote (int voice, int offset, Sink& out)
     {
-        auto& v = voices[(std::size_t) cell];
+        auto& v = voices[(std::size_t) voice];
         if (! v.on) return;
         v.on = false;
         auto& count = voiceCount[v.channel][v.pitch];
         if (count > 0) --count;
-        // Still wanted by another cell, or by a key passed on and held: its own end will come.
+        // Still wanted by another voice, or by a key passed on and held: its own end will come.
         if (count == 0 && ! passedOn[v.channel - 1][v.pitch]) out.note (offset, v.channel, v.pitch, 0);
     }
 
     void Engine::endAll (int offset, Sink& out)
     {
-        for (int i = 0; i < kCells; ++i) endNote (i, offset, out);
+        for (int i = 0; i <= kMelodyVoice; ++i) endNote (i, offset, out);
         chosen = 0;
     }
 
@@ -242,10 +281,29 @@ namespace cello
 
     // ------------------------------------------------------------------------------------------------ a step
 
-    void Engine::considerValues (int offset)
+    double Engine::valueNow (int i, double q) const
+    {
+        if (q >= glideEnd) return toValue[i];
+        if (q <= glideStart) return fromValue[i];
+        return fromValue[i] + (toValue[i] - fromValue[i]) * (q - glideStart) / (glideEnd - glideStart);
+    }
+
+    void Engine::considerValues (int offset, double q, bool exactly)
     {
         for (int i = 0; i < kNumValues; ++i)
-            stream.consider (i, absSample + offset, offset, toFourteenBit (valueOf (grid, i)), false);
+            stream.consider (i, absSample + offset, offset, toFourteenBit (valueNow (i, q)), exactly);
+    }
+
+    // The values set off for this grid's. start == end: they are there at once.
+    void Engine::glideFrom (const double (&from)[kNumValues], double start, double end)
+    {
+        for (int i = 0; i < kNumValues; ++i)
+        {
+            fromValue[i] = from[i];
+            toValue[i] = valueOf (grid, i);
+        }
+        glideStart = start;
+        glideEnd = end;
     }
 
     void Engine::playStep (const Settings& s, Tick at, int offset, Sink& out)
@@ -265,6 +323,20 @@ namespace cello
 
         const Stretch st = stretchAt (key.c, at);
         const Tick n = (at - st.start) / key.c.step;
+        const Tick following = nextStep (key.c, at + 1);
+        const double heardAt = swungTicks (key.c, at, swingNow);
+        swingNow = std::max (0, std::min (100, s.swing)) / 300.0;
+        const double heardUntil = swungTicks (key.c, following, swingNow);
+
+        double old[kNumValues];                                // where the values come from
+        const double part = kGlides[std::max (0, std::min (kNumGlides - 1, s.glide))];
+        if (part > 0.0)
+        {
+            const bool follows = keyValid && nextStep (key.c, stepShown + 1) == at;
+            const auto last = follows ? (std::uint16_t) 0 : cellsBefore (key, s, at);
+            for (int i = 0; i < kNumValues; ++i) old[i] = follows ? valueNow (i, heardAt / kTicks) : valueOf (last, i);
+        }
+
         std::uint16_t before = 0;
         if (n == 0)
         {
@@ -286,13 +358,20 @@ namespace cello
         stepShown = at;
         ++stepCount;
 
+        // The melody's note, if this step changes it, ends with the others
+        {
+            const auto& m = voices[kMelodyVoice];
+            const int pitch = s.melodyOn ? melodyPitch (grid, s) : -1;
+            if (m.on && (pitch != m.pitch || m.channel != std::max (1, std::min (16, s.melodyChannel)) || s.melodyPlays == melodyEveryStep))
+                endNote (kMelodyVoice, offset, out);
+        }
+
         if (s.noteMode == noteEveryStep)
         {
             const auto picked = pick ((std::uint16_t) (grid & s.cellsOn), s.newNotes, n);
             for (int i = 0; i < kCells; ++i) endNote (i, offset, out);
             chosen = 0;
-            const Tick end = st.length > 0 ? std::min (at + key.c.step, st.start + st.length) : at + key.c.step;
-            const double off = ((double) at + (double) (end - at) * s.lengthPercent / 100.0) / kTicks;
+            const double off = (heardAt + (heardUntil - heardAt) * s.lengthPercent / 100.0) / kTicks;
             for (int i = 0; i < kCells; ++i) if ((picked >> i) & 1) startNote (i, offset, off, s, out);
         }
         else
@@ -308,7 +387,12 @@ namespace cello
             for (int i = 0; i < kCells; ++i)
                 if (((chosen >> i) & 1) && ! voices[(std::size_t) i].on) startNote (i, offset, -1.0, s, out);
         }
-        considerValues (offset);
+        if (! voices[kMelodyVoice].on) startMelody (offset, s, out);
+
+        const double start = heardAt / kTicks;
+        if (part > 0.0) glideFrom (old, start, start + part * (heardUntil - heardAt) / kTicks);
+        else            glideFrom (toValue, start, start);
+        considerValues (offset, start, part > 0.0);            // a glide that took the whole step turns exactly here
     }
 
     // Start, a jump, or the cycle coming round: the grid at this place. In Held the notes that would be sounding here
@@ -316,14 +400,17 @@ namespace cello
     void Engine::jumpTo (const Settings& s, double q, const Segment& g, Sink& out)
     {
         const double t = q * kTicks;
-        const Tick next = nextStep (key.c, (Tick) std::ceil (t - kStartTolerance * kTicks));
+        swingNow = std::max (0, std::min (100, s.swing)) / 300.0;
+        Tick next = nextStep (key.c, (Tick) std::ceil (t - kStartTolerance * kTicks) - (swingNow > 0.0 ? key.c.step : 0));
+        while (swungTicks (key.c, next, swingNow) < t - kStartTolerance * kTicks) next = nextStep (key.c, next + 1);
+        const double nextAt = swungTicks (key.c, next, swingNow);
         lastTick = next - 1;
         keyValid = false;
         chosen = 0;
         seedsShown = 0;
-        if ((double) next <= t + kStartTolerance * kTicks) return;    // exactly on a step: it plays by itself
+        if (nextAt <= t + kStartTolerance * kTicks) return;           // exactly on a step: it plays by itself
 
-        const Tick here = (Tick) std::floor (t);
+        const Tick here = std::min ((Tick) std::floor (t), next - 1); // (a late step is still to come)
         const Stretch st = stretchAt (key.c, here);
         const Tick n = (here - st.start) / key.c.step;
         workOut (key, s, st, n, grid, chosen);
@@ -333,10 +420,22 @@ namespace cello
         stepShown = st.start + n * key.c.step;
         ++stepCount;
         const int offset = offsetOf (q, g);
-        if ((double) next - t >= (double) kChaseRoom)
+        if (nextAt - t >= (double) kChaseRoom)
+        {
             for (int i = 0; i < kCells; ++i)
                 if ((chosen >> i) & 1) startNote (i, offset, -1.0, s, out);
-        considerValues (offset);
+            startMelody (offset, s, out);
+        }
+        const double part = kGlides[std::max (0, std::min (kNumGlides - 1, s.glide))];
+        const double start = swungTicks (key.c, stepShown, swingNow) / kTicks;
+        double old[kNumValues] = {};
+        if (part > 0.0)
+        {
+            const auto last = cellsBefore (key, s, stepShown);
+            for (int i = 0; i < kNumValues; ++i) old[i] = valueOf (last, i);
+        }
+        glideFrom (old, start, part > 0.0 ? start + part * (nextAt / kTicks - start) : start);
+        considerValues (offset, q);
     }
 
     // ------------------------------------------------------------------------------------------------ incoming messages
@@ -372,9 +471,10 @@ namespace cello
     {
         for (int guard = 0; guard < 100000; ++guard)
         {
-            const Tick from = std::max (lastTick + 1, (Tick) std::ceil ((g.from - kJumpTolerance) * kTicks));
-            const Tick next = nextStep (key.c, from);
-            const double stepAt = (double) next / kTicks;
+            const Tick from = std::max (lastTick + 1, (Tick) std::ceil ((g.from - kJumpTolerance) * kTicks) - (swingNow > 0.0 ? key.c.step : 0));
+            Tick next = nextStep (key.c, from);
+            while (swingNow > 0.0 && swungTicks (key.c, next, swingNow) < (g.from - kJumpTolerance) * kTicks) next = nextStep (key.c, next + 1);
+            const double stepAt = swungTicks (key.c, next, swingNow) / kTicks;
             const bool haveStep = stepAt < g.to - 1.0e-9;
 
             int ending = -1;
@@ -401,8 +501,15 @@ namespace cello
                 playStep (s, next, stepOffset, out);
                 lastTick = next;
             }
-            else return;
+            else break;
         }
+        // A glide that arrives in this stretch arrives exactly.
+        if (glideEnd > glideStart && glideEnd > g.from && glideEnd < g.to)
+            for (int i = 0; i < kNumValues; ++i)
+            {
+                const int at = offsetOf (glideEnd, g);
+                stream.consider (i, absSample + at, at, toFourteenBit (toValue[i]), true);
+            }
     }
 
     // ------------------------------------------------------------------------------------------------ a block
@@ -443,6 +550,7 @@ namespace cello
         for (int i = 0; i < kCells; ++i)
             if (! ((s.cellsOn >> i) & 1)) endNote (i, 0, out);
         chosen &= s.cellsOn;
+        if (! s.melodyOn) endNote (kMelodyVoice, 0, out);
         const int wantChannel = std::max (1, std::min (16, s.ccChannel));
         if (wantChannel != ccChannel)
         {
@@ -525,7 +633,8 @@ namespace cello
                 }
             }
         }
-        if (keyValid) considerValues (0);                      // whatever could not be sent yet; not before the first step
+        if (flips != 0) for (int i = 0; i < kNumValues; ++i) toValue[i] = valueOf (grid, i);
+        if (keyValid) considerValues (0, g.from);                      // whatever could not be sent yet; not before the first step
 
         // A block that runs over the cycle end continues from the cycle start (several times for a tiny cycle).
         bool wrapped = false;

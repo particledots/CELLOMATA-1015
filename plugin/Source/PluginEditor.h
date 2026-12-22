@@ -27,6 +27,7 @@ public:
     CelloPad& getPad (int i) { return *pads[(size_t) i]; }
     CelloSeedButton& getSeedButton (int i) { return *seedButtons[(size_t) i]; }
     juce::String placeText() const { return place->shown(); }
+    juce::String melodyText() const { return melodyNow->shown(); }
     juce::Array<juce::Rectangle<int>> liveAreas() const;       // everything that can change by itself
     int tick();                                                // what the timer does; returns how many parts were redrawn
 
@@ -51,8 +52,8 @@ private:
     CelloKnob& knob (const char* id, int cx, int cy);
     CelloMenu& menu (const char* id, const juce::StringArray& items, int x, int y, int w);
     CelloLamp& lamp (const juce::String& id, const juce::String& label, int value, int cx, int cy);
+    Piece& piece (const juce::String& name, juce::Rectangle<int>, std::function<void (Piece&, juce::Graphics&)>);
     CelloText& text (std::function<juce::String()>, juce::Rectangle<int>, juce::Colour, juce::Justification);
-    void later (juce::Component&);                             // a control that arrives in milestone 2
     void updateDims();
     void paintBackdrop (juce::Graphics&);
     static void drawKnobRing (const juce::Component&, juce::Graphics&, float cx, float cy, const juce::String& name, float alpha);
@@ -66,9 +67,9 @@ private:
     CelloGrid* grid = nullptr;
     std::vector<CelloPad*> pads;
     std::vector<CelloSeedButton*> seedButtons;
-    CelloText* place = nullptr;
-    CelloMenu* octaveMenu = nullptr;
-    std::vector<juce::Component*> lengthParts, variationParts;
+    CelloText *place = nullptr, *melodyNow = nullptr;
+    CelloMenu *octaveMenu = nullptr, *melodyOctaveMenu = nullptr;
+    std::vector<juce::Component*> lengthParts, variationParts, melodyParts;
     int shownKey = -1;
 };
 

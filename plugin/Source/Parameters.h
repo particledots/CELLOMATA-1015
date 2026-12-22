@@ -1,13 +1,14 @@
 // Every control of CELLOMATA 1015, as Logic sees it.
 //
 // IMPORTANT: these ids, their order, ranges and menu lists were fixed in the first build (0.1.0) and must never change.
-// Saved projects and automation refer to them. The controls marked M2 do nothing until milestone 2.
+// Saved projects and automation refer to them. The controls marked M2 did nothing in 0.1.0 and work since 0.2.0.
 // If something must be added one day, add it at the END with ParameterID version 2.
 
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <cello/Engine.h>
+#include <cello/Presets.h>
 
 namespace CelloParams
 {
@@ -56,14 +57,18 @@ namespace CelloParams
     public:
         explicit Reader (juce::AudioProcessorValueTreeState&);
         cello::Settings read() const;
-        bool heldNotes() const { return get (iNoteMode) == cello::noteHeld; }
+        int glideNow() const { return get (iGlide); }
         std::uint16_t start() const { return (std::uint16_t) get (iStart); }
     private:
         enum { iStep, iOrder, iRestart, iSeed1, iKeys = iSeed1 + 4, iAuto, iVariation, iStart, iNote1, iOn1 = iNote1 + 16, iScale = iOn1 + 16,
-               iKey, iOctave, iVelocity, iNoteMode, iLength, iNewNotes, iNoteChannel, iValue1, iCcChannel = iValue1 + 3, kNum };
+               iKey, iOctave, iVelocity, iNoteMode, iLength, iNewNotes, iNoteChannel, iValue1, iCcChannel = iValue1 + 3,
+               iSwing, iGlide, iMelodyOn, iMelodyFrom, iMelodyPlays, iMelodyOctave, iMelodyRange, iMelodyChannel, kNum };
         int get (int i) const { return juce::roundToInt (v[i]->load()); }
         std::atomic<float>* v[kNum] {};
     };
+
+    // Moves the controls to these settings (message thread). Only those that differ are touched.
+    void write (juce::AudioProcessorValueTreeState&, const cello::Settings&);
 
     juce::String noteName (int pitch);      // "C2" = 48, as Logic writes it
 }
