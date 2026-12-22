@@ -1,0 +1,300 @@
+name: Build CELLOMATA 1015
+
+# Runs automatically every time code is pushed, and can also be started by hand from the Actions tab ("Run workflow").
+# Every job is a hard gate: engine test, mapper test, plugin-layer check, the macOS build with Apple's auval and
+# pluginval, and auval once more on an Intel Mac.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  engine-test:
+    name: Engine self-test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and run the engine test
+        run: |
+          set +e
+          ( cmake -S . -B build-test -DCELLO_BUILD_PLUGIN=OFF -DCMAKE_BUILD_TYPE=Release \
+            && cmake --build build-test -j 4 \
+            && ctest --test-dir build-test -R engine --output-on-failure -V ) > engine-test.log 2>&1
+          code=$?
+          tail -n 40 engine-test.log
+          # Results are also written as annotations (shown on the run page and readable through the API).
+          if [ $code -ne 0 ]; then
+            echo "::error::ENGINE-TEST: failed (exit code $code)"
+            grep -E "error|FAIL|engine tests:" engine-test.log | head -15 | while IFS= read -r line; do echo "::error::ENGINE-TEST: $line"; done
+            exit 1
+          fi
+          for what in 'engine tests:' 'same place' 'stuck-note fuzz' 'defaults:'; do echo "::notice::ENGINE-TEST: $(grep -h "$what" engine-test.log | head -n 1 | sed 's/^[0-9]*: //')"; done
+          grep -ho 'CPU: .*' engine-test.log | while IFS= read -r line; do echo "::notice::$line"; done
+
+  mapper-test:
+    name: Mapper test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run the real mapper script on the engine's real MIDI stream
+        run: |
+          set +e
+          ( cmake -S . -B build-test -DCELLO_BUILD_PLUGIN=OFF -DCMAKE_BUILD_TYPE=Release \
+            && cmake --build build-test --target cello_ccdump -j 4 \
+            && ctest --test-dir build-test -R mapper --output-on-failure -V ) > mapper-test.log 2>&1
+          code=$?
+          tail -n 30 mapper-test.log
+          if [ $code -ne 0 ] || ! grep -q "mapper tests: .* checks passed" mapper-test.log; then
+            echo "::error::MAPPER-TEST: failed (exit code $code)"
+            grep -E "error|FAIL|mapper tests:" mapper-test.log | head -15 | while IFS= read -r line; do echo "::error::MAPPER-TEST: $line"; done
+            exit 1
+          fi
+          echo "::notice::MAPPER-TEST: $(grep -h 'mapper tests:' mapper-test.log | head -n 1)"
+
+  plugin-check:
+    name: Plugin-layer check (no host)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and run CelloCheck
+        run: |
+          set +e
+          ( sudo apt-get update \
+            && sudo apt-get install -y libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxext-dev \
+                 libfreetype-dev libfontconfig1-dev libgl1-mesa-dev \
+            && cmake -S . -B build-check -DCELLO_BUILD_PLUGIN=OFF -DCELLO_BUILD_TESTS=OFF -DCELLO_BUILD_CHECK=ON -DCMAKE_BUILD_TYPE=Release \
+            && cmake --build build-check --target CelloCheck -j 4 \
+            && BIN=$(find build-check -type f -name CelloCheck -perm -u+x | head -n 1) \
+            && echo "running $BIN" && "$BIN" ) > plugin-check.log 2>&1
+          code=$?
+          tail -n 30 plugin-check.log
+          if [ $code -ne 0 ]; then
+            echo "::error::PLUGIN-CHECK: failed (exit code $code)"
+            grep -E "error|FAIL|plugin checks:" plugin-check.log | head -15 | while IFS= read -r line; do echo "::error::PLUGIN-CHECK: $line"; done
+            exit 1
+          fi
+          grep -hE 'plugin checks:|control list:|automation:|drawing at' plugin-check.log | while IFS= read -r line; do echo "::notice::PLUGIN-CHECK: $line"; done
+          BIN=$(find build-check -type f -name CelloCheck -perm -u+x | head -n 1)
+          "$BIN" --snapshot panel-pictures > /dev/null 2>&1 || { echo "::error::PLUGIN-CHECK: could not draw the panel pictures"; exit 1; }
+
+      - name: Upload the panel pictures
+        uses: actions/upload-artifact@v4
+        with:
+          name: CELLOMATA1015-panel-pictures
+          path: panel-pictures/*.png
+          if-no-files-found: error
+
+  build-macos:
+    name: Build AU + VST3 (macOS)
+    runs-on: macos-26     # Apple silicon runner
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: |
+          set +e
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCELLO_BUILD_TESTS=ON > configure.log 2>&1; code=$?
+          tail -n 20 configure.log
+          if [ $code -ne 0 ]; then
+            echo "::error::CONFIGURE: failed (exit code $code)"
+            grep -iE "error" configure.log | head -10 | while IFS= read -r line; do echo "::error::CONFIGURE: $line"; done
+            exit 1
+          fi
+
+      - name: Build AU and VST3
+        run: |
+          set +e
+          cmake --build build --config Release --target Cellomata1015_AU Cellomata1015_VST3 cello_engine_test -j 4 > build.log 2>&1; code=$?
+          tail -n 30 build.log
+          if [ $code -ne 0 ]; then
+            echo "::error::BUILD: failed (exit code $code)"
+            grep -E "error:|Error " build.log | head -15 | while IFS= read -r line; do echo "::error::BUILD: $line"; done
+            exit 1
+          fi
+          echo "::notice::BUILD: AU and VST3 compiled"
+
+      - name: Engine self-test on Apple Silicon
+        run: |
+          set +e
+          "$(find build -type f -name cello_engine_test -perm -u+x | head -n 1)" > engine-mac.log 2>&1; code=$?
+          tail -n 12 engine-mac.log
+          if [ $code -ne 0 ]; then echo "::error::ENGINE-TEST (Mac): $(grep -hE 'FAIL|engine tests:' engine-mac.log | head -n 3 | tr '\n' ' ')"; exit 1; fi
+          echo "::notice::ENGINE-TEST (Mac): $(grep -h 'engine tests:' engine-mac.log)"
+
+      - name: Locate the built plugins
+        id: find
+        run: |
+          AU=$(find build -type d -name "Cellomata1015.component" | head -n 1)
+          VST3=$(find build -type d -name "Cellomata1015.vst3" | head -n 1)
+          test -n "$AU"   || { echo "::error::AU bundle not found";   exit 1; }
+          test -n "$VST3" || { echo "::error::VST3 bundle not found"; exit 1; }
+          echo "au=$AU"     >> "$GITHUB_OUTPUT"
+          echo "vst3=$VST3" >> "$GITHUB_OUTPUT"
+
+      - name: Check the build is universal (Apple Silicon + Intel) and runs on macOS 11
+        run: |
+          for f in "${{ steps.find.outputs.au }}" "${{ steps.find.outputs.vst3 }}"; do
+            A=$(lipo -archs "$f/Contents/MacOS/Cellomata1015")
+            echo "$A" | grep -q x86_64 && echo "$A" | grep -q arm64 || { echo "::error::UNIVERSAL: $f has only: $A"; exit 1; }
+            for arch in x86_64 arm64; do
+              M=$(vtool -arch $arch -show-build "$f/Contents/MacOS/Cellomata1015" | awk '/minos|version 1/ {print $2; exit}')
+              [ "$M" = "11.0" ] || { echo "::error::UNIVERSAL: $f $arch needs macOS $M"; exit 1; }
+            done
+          done
+          echo "::notice::UNIVERSAL: Apple Silicon and Intel, macOS 11 or newer"
+
+      - name: Sign (ad-hoc, so Apple Silicon Macs will load it)
+        run: |
+          for f in "${{ steps.find.outputs.au }}" "${{ steps.find.outputs.vst3 }}"; do
+            codesign --force --deep --sign - "$f"
+            codesign --verify --deep --strict --verbose=2 "$f"
+          done
+
+      # A hard gate: if Apple's validator does not accept the plugin, the build is red.
+      - name: Apple's AU validator (auval)
+        run: |
+          set +e
+          mkdir -p "$HOME/Library/Audio/Plug-Ins/Components"
+          cp -R "${{ steps.find.outputs.au }}" "$HOME/Library/Audio/Plug-Ins/Components/"
+          killall -9 AudioComponentRegistrar 2>/dev/null
+          sleep 3
+          auval -v aumi Clma Pdot > auval.log 2>&1; code=$?
+          tail -n 20 auval.log
+          if grep -q "AU VALIDATION SUCCEEDED" auval.log; then
+            echo "::notice::AUVAL: AU VALIDATION SUCCEEDED"
+          else
+            echo "::error::AUVAL: did not succeed (auval exit code $code)"
+            grep -iE "fail|error|cannot|not found" auval.log | head -8 | while IFS= read -r line; do echo "::error::AUVAL: $line"; done
+            exit 1
+          fi
+
+      # What macOS and Apple's validator read as the plugin's name and maker (Logic's menu comes from these).
+      - name: The name macOS reads
+        run: |
+          set +e
+          WANT=$(sed -n 's/^set(CELLO_DISPLAY_NAME "\(.*\)")$/\1/p' CMakeLists.txt)
+          PLIST=$(/usr/libexec/PlistBuddy -c "Print :AudioComponents:0:name" "${{ steps.find.outputs.au }}/Contents/Info.plist")
+          cat > name.swift <<'SWIFT'
+          import AVFoundation
+          func code(_ s: String) -> OSType { return s.utf8.reduce(0) { ($0 << 8) | OSType($1) } }
+          let d = AudioComponentDescription(componentType: code("aumi"), componentSubType: code("Clma"),
+                                            componentManufacturer: code("Pdot"), componentFlags: 0, componentFlagsMask: 0)
+          let found = AVAudioUnitComponentManager.shared().components(matching: d)
+          if let c = found.first { print("\(c.manufacturerName)|\(c.name)") } else { print("not found") }
+          SWIFT
+          GOT=$(swift name.swift 2>&1 | tail -n 1)
+          AUNAME=$(sed -n 's/^AudioUnit Name: //p' auval.log | head -n 1)
+          echo "::notice::NAME: Info.plist '$PLIST'; macOS reads '$GOT'; auval reads '$AUNAME'"
+          if [ "$PLIST" != "particledots: $WANT" ] || [ "$GOT" != "particledots|$WANT" ] || [ "$AUNAME" != "$WANT" ]; then
+            echo "::error::NAME: expected maker 'particledots' and name '$WANT'"
+            exit 1
+          fi
+
+      # pluginval (Tracktion's open-source plugin validator) checks the AU and the VST3 the way hosts use them. Also a
+      # hard gate.
+      - name: pluginval (AU and VST3)
+        timeout-minutes: 20
+        run: |
+          set +e
+          for try in 1 2 3; do
+            curl -fsSL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip && unzip -q -o pluginval.zip -d pluginval-bin && break
+            sleep 10
+          done
+          PV="$(find pluginval-bin -type f -name pluginval -perm -u+x | head -n 1)"
+          test -n "$PV" || { echo "::error::PLUGINVAL: could not download pluginval"; exit 1; }
+          bad=0
+          for kind in AU VST3; do
+            if [ "$kind" = "AU" ]; then TARGET="$HOME/Library/Audio/Plug-Ins/Components/Cellomata1015.component"; else TARGET="${{ steps.find.outputs.vst3 }}"; fi
+            "$PV" --strictness-level 5 "$TARGET" > "pluginval-$kind.log" 2>&1; code=$?
+            tail -n 25 "pluginval-$kind.log"
+            if [ $code -eq 0 ]; then
+              echo "::notice::PLUGINVAL $kind: passed at strictness level 5"
+            else
+              bad=1
+              echo "::error::PLUGINVAL $kind: failed (exit code $code)"
+              grep -iE "fail|error|crash|assert" "pluginval-$kind.log" | head -12 | while IFS= read -r line; do echo "::error::PLUGINVAL $kind: $line"; done
+            fi
+          done
+          exit $bad
+
+      - name: Package
+        run: |
+          D=CELLOMATA1015-macOS
+          mkdir -p $D
+          cp -R "${{ steps.find.outputs.au }}" "${{ steps.find.outputs.vst3 }}" $D/
+          cp auval.log pluginval-AU.log pluginval-VST3.log $D/
+          cp tools/install/INSTALL.txt $D/
+          cp tools/mapper/Cellomata-Mapper.js "$D/CELLOMATA Mapper (paste into Scripter).txt"
+          # Easy installer for Logic (double-click; the same file in every particledots plugin, unchanged)
+          cp tools/install/Install-Unofficial-Plugin.command $D/
+          chmod +x $D/Install-Unofficial-Plugin.command
+          [ "$(md5 -q $D/Install-Unofficial-Plugin.command)" = "959ac29d9ae17571e61e8dc21870c93e" ] \
+            || { echo "::error::PACKAGE: the installer differs from the shared particledots installer"; exit 1; }
+          grep -q "THE MAPPER" $D/INSTALL.txt || { echo "::error::PACKAGE: INSTALL.txt has no mapper steps"; exit 1; }
+          codesign --verify --deep --strict $D/Cellomata1015.component
+          ditto -c -k --keepParent $D $D.zip
+          unzip -Z1 $D.zip | grep -E "Install-Unofficial|INSTALL.txt|Mapper|auval.log|Contents/MacOS/Cellomata1015$" | while IFS= read -r line; do echo "::notice::ZIP: $line"; done
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: CELLOMATA1015-macOS
+          path: CELLOMATA1015-macOS.zip
+          if-no-files-found: error
+
+  # Bryn's second Mac is an Intel one: Apple's validator and the engine test also run on a real Intel processor.
+  intel-check:
+    name: auval on an Intel Mac
+    needs: build-macos
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: CELLOMATA1015-macOS
+      - name: auval and the engine test on Intel
+        run: |
+          set +e
+          [ "$(uname -m)" = "x86_64" ] || { echo "::error::INTEL: this is $(uname -m)"; exit 1; }
+          ditto -x -k CELLOMATA1015-macOS.zip .
+          mkdir -p "$HOME/Library/Audio/Plug-Ins/Components"
+          cp -R CELLOMATA1015-macOS/Cellomata1015.component "$HOME/Library/Audio/Plug-Ins/Components/"
+          killall -9 AudioComponentRegistrar 2>/dev/null
+          sleep 3
+          auval -v aumi Clma Pdot > auval-intel.log 2>&1
+          tail -n 15 auval-intel.log
+          grep -q "AU VALIDATION SUCCEEDED" auval-intel.log || { echo "::error::INTEL: auval did not succeed"; grep -iE "fail|error" auval-intel.log | head -8 | while IFS= read -r line; do echo "::error::INTEL: $line"; done; exit 1; }
+          echo "::notice::INTEL: AU VALIDATION SUCCEEDED on macOS $(sw_vers -productVersion), $(uname -m)"
+          clang++ -std=c++17 -O2 -Iengine/include engine/src/*.cpp engine/tests/engine_test.cpp -o engine_test && ./engine_test > engine-intel.log 2>&1; code=$?
+          tail -n 6 engine-intel.log
+          [ $code -eq 0 ] || { echo "::error::INTEL: engine test: $(grep -hE 'FAIL|engine tests:' engine-intel.log | head -n 3 | tr '\n' ' ')"; exit 1; }
+          echo "::notice::INTEL: $(grep -h 'engine tests:' engine-intel.log)"
+
+  # A private DRAFT release (only people with access to the repo can see it) holding the package. Only when every job is
+  # green. Older drafts of this kind are removed first.
+  draft-release:
+    name: Private draft release
+    needs: [engine-test, mapper-test, plugin-check, build-macos, intel-check]
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: CELLOMATA1015-macOS
+      - name: Put the package into a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          for id in $(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate --jq '.[] | select(.draft and (.name | test("^CELLOMATA 1015 test build"))) | .id'); do
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id"
+          done
+          gh release create "test-build-${GITHUB_RUN_NUMBER}" CELLOMATA1015-macOS.zip --draft --target "$GITHUB_SHA" \
+            --title "CELLOMATA 1015 test build ${GITHUB_RUN_NUMBER} (${GITHUB_SHA::7})" \
+            --notes "Same package as the CELLOMATA1015-macOS artifact of this run. Draft: not public."
+          echo "::notice::DRAFT-RELEASE: created test-build-${GITHUB_RUN_NUMBER}"

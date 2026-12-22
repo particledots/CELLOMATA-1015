@@ -1,0 +1,41 @@
+CELLOMATA 1015, version 0.1.0: install and set up
+
+INSTALL (once per Mac)
+1. Unzip.
+2. Open Terminal and run:   xattr -dr com.apple.quarantine ~/Downloads/CELLOMATA1015-macOS/*
+   (adjust the path if you unzipped elsewhere; this clears the "downloaded from internet" block)
+3. Double-click Install-Unofficial-Plugin.command in this folder. It asks for your Mac password once and installs the
+   Audio Unit (Cellomata1015.component) for all users. It does not install the VST3.
+4. Open Logic. If CELLOMATA 1015 is missing: Settings > Plug-in Manager, select CELLOMATA 1015, Reset & Rescan Selection.
+
+FIRST TRY (no mapper needed)
+5. Make a Software Instrument track with any instrument. Click an empty MIDI FX slot (above the instrument):
+   Audio Units > particledots > CELLOMATA 1015.
+6. Press Play. The grid moves and the instrument plays. It only runs while Logic plays.
+
+THE MAPPER (once per Mac; only if you want the three values to move knobs)
+Logic has no CV, so CELLOMATA sends its three values as MIDI CC, and a Scripter script turns them into knob moves.
+7. On that track, in the MIDI FX slot below CELLOMATA 1015: Scripter.
+8. In Scripter, click "Open Script in Editor". Select everything in the editor and delete it.
+9. Open "CELLOMATA Mapper (paste into Scripter).txt" from this folder, select all, copy, paste it into the Script
+   Editor, click "Run Script", and close the editor.
+10. In Scripter's preset menu (top of its window) choose "Save As..." and call it CELLOMATA Mapper.
+    From now on "CELLOMATA Mapper" is in Scripter's preset menu on this Mac.
+
+EACH TRACK
+11. MIDI FX slot: CELLOMATA 1015. A slot below it: Scripter with the CELLOMATA Mapper preset.
+12. In Scripter: set "Lane 1 source" to Top half, Bottom half or Whole grid. Open "Lane 1 target", choose
+    "Learn plug-in parameter", then move once the knob you want moved (for example the instrument's filter cutoff).
+13. "Lane 1 min %" and "Lane 1 max %" set how far that knob sweeps (max below min turns it upside down).
+    Up to 8 lanes per Scripter; for more, add a second Scripter with the same preset below the first.
+CELLOMATA's CC (channel 5: CC 24, 25, 26 and 56, 57, 58) stop at the mapper; notes and everything else pass through.
+
+GOOD TO KNOW
+- While Logic is stopped, clicking cells draws the start pattern (saved with the project). While it plays, a click flips
+  a running cell until the next restart.
+- Restart: the grid begins again from the start pattern every so many bars.
+- The keys you play seed a corner; by default they are not heard themselves (see KEYS YOU PLAY on the panel). A key
+  exactly on a step acts on the next step.
+- New notes limits how many cells may start a note on one step. 16 = every cell, as on the module.
+- Step and Restart count bars in the time signature at the playhead, as if the whole song were in it.
+- Two particledots plugins on one track must be set to different MIDI channels (they are, unless you change them).
