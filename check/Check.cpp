@@ -238,6 +238,20 @@ static void testFlags()
     std::map<juce::String, int> names;
     for (auto* p : allParams (proc)) { ++names[p->getName (100)]; CHECK (! p->paramID.containsAnyOf ("- ."), "plain id %s", p->paramID.toRawUTF8()); }
     CHECK ((int) names.size() == kNumControls, "every control has its own name");
+    // Apple's validator fails a plugin whose control moves others without saying so ("meta"). Try every control.
+    for (auto* p : allParams (proc))
+    {
+        CelloProcessor fresh;
+        auto* own = P (fresh, p->paramID);
+        int others = 0;
+        for (float v : { 1.0f, 0.0f, 0.5f })
+        {
+            std::vector<float> before; for (auto* q : allParams (fresh)) before.push_back (q->getValue());
+            own->setValueNotifyingHost (v);
+            size_t i = 0; for (auto* q : allParams (fresh)) { others += q != own && ! juce::approximatelyEqual (q->getValue(), before[i]) ? 1 : 0; ++i; }
+        }
+        CHECK ((others > 0) == own->isMetaParameter(), "%s moves %d other controls and is %sdeclared as a control that does", p->paramID.toRawUTF8(), others, own->isMetaParameter() ? "" : "not ");
+    }
     // The controls' defaults are the engine's.
     const auto s = proc.getReader().read();
     const cello::Settings d;

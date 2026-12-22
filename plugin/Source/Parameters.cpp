@@ -77,7 +77,9 @@ Layout createLayout()
     addInt (l, melodyOctave, "Melody lowest octave", 0, 6, 3);
     addChoice (l, melodyRange, "Melody range", melodyRangeNames, 1);
     addInt (l, melodyChannel, "Melody channel", 1, 16, 2);
-    addChoice (l, preset, "Preset", presetNames, 0);
+    // "Meta": it moves other controls. Apple's validator insists that such a control says so.
+    l.add (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { preset, 1 }, "Preset", presetNames, 0,
+                                                         juce::AudioParameterChoiceAttributes().withMeta (true)));
     return l;
 }
 
